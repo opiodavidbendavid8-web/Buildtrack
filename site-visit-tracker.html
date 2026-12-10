@@ -631,6 +631,7 @@ button:focus-visible,.btn:focus-visible,.nav-tab:focus-visible,.station-tab:focu
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
         <button class="btn btn-ghost btn-sm" id="btn-clear-filter" onclick="filterActs('all')" style="display:none;">✕ Clear filter</button>
         <button class="btn btn-ghost btn-sm" id="btn-archive-station" onclick="archiveCurrentStation()"><span class="ico" data-ico="archive"></span> Archive station</button>
+        <button class="btn btn-ghost btn-sm" id="btn-import-boq" onclick="openImportBoq()"><span class="ico" data-ico="file"></span> Import BoQ</button>
         <button class="btn btn-amber btn-sm" id="btn-add-activity" onclick="openAddActivity()">+ Add Activity</button>
       </div>
     </div>
@@ -867,6 +868,46 @@ button:focus-visible,.btn:focus-visible,.nav-tab:focus-visible,.station-tab:focu
     <div class="modal-ft">
       <button class="btn btn-ghost" onclick="closeModal('modal-add-activity')">Cancel</button>
       <button class="btn btn-amber" onclick="saveNewActivity()">Add Activity</button>
+    </div>
+  </div>
+</div>
+
+<!-- ══ MODAL: Import BoQ ══ -->
+<div class="overlay" id="modal-import-boq">
+  <div class="modal" style="width:560px;">
+    <div class="modal-hd">
+      <h3>Import Bill of Quantities</h3>
+      <button class="modal-close" onclick="closeModal('modal-import-boq')">✕</button>
+    </div>
+    <div class="modal-body">
+      <p style="font-size:12px;color:var(--muted);margin-bottom:8px;">Paste your BoQ below — <strong>one activity per line</strong>. To also set a category and notes, separate them with a pipe <code>|</code> or a tab (so you can paste columns straight from Excel):</p>
+      <pre style="background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:8px 10px;font-size:11px;color:#475569;margin:0 0 10px;white-space:pre-wrap;">Exit Drainage Channel | External Works | 23 Lm, C25 concrete
+Canopy Cladding &amp; Painting | Superstructure
+Forecourt Pothole Repairs</pre>
+      <textarea id="boq-text" oninput="updateBoqPreview()" placeholder="Paste activities here, one per line…" style="width:100%;min-height:140px;font-family:'Roboto Mono',monospace;font-size:12px;padding:10px 12px;border:1.5px solid var(--border);border-radius:8px;"></textarea>
+      <div class="fg2" style="margin-top:10px;">
+        <div class="fg"><label>Default category (for lines without one)</label>
+          <select id="boq-cat">
+            <option>Substructure</option><option>Superstructure</option><option>Masonry / Blockwork</option>
+            <option>Concrete Works</option><option>Roofing</option><option>Plastering / Finishes</option>
+            <option>Plumbing</option><option>Electrical</option><option>Doors &amp; Windows</option>
+            <option>Tiling / Flooring</option><option>External Works</option><option selected>Other</option>
+          </select>
+        </div>
+        <div class="fg" style="justify-content:flex-end;">
+          <label style="display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer;margin:0;">
+            <input type="checkbox" id="boq-replace" style="width:auto;"> Replace existing activities
+          </label>
+        </div>
+      </div>
+      <div style="margin-top:12px;">
+        <label style="font-size:11px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;color:var(--muted);">Preview</label>
+        <div id="boq-preview" style="margin-top:6px;max-height:160px;overflow:auto;font-size:12px;border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:white;"></div>
+      </div>
+    </div>
+    <div class="modal-ft">
+      <button class="btn btn-ghost" onclick="closeModal('modal-import-boq')">Cancel</button>
+      <button class="btn btn-amber" id="boq-import-btn" onclick="importBoq()">Import activities</button>
     </div>
   </div>
 </div>
@@ -1686,7 +1727,7 @@ function startApp() {
   if (currentUser.role==='superior'||currentUser.role==='engineer') document.getElementById('btn-word-report').style.display='';
   // Hide edit buttons for client (and restore them for everyone else,
   // in case a client signed out and a staff member signed in after).
-  const editBtns = ['btn-new-log','btn-new-expense','btn-new-material','btn-new-equipment','btn-add-activity','btn-archive-station','btn-add-project','btn-project-info'];
+  const editBtns = ['btn-new-log','btn-new-expense','btn-new-material','btn-new-equipment','btn-add-activity','btn-archive-station','btn-import-boq','btn-add-project','btn-project-info'];
   editBtns.forEach(id=>{const el=document.getElementById(id);if(el)el.style.display=currentUser.role==='client'?'none':'';});
   // Load correct site
   if (currentUser.site!=='all') activeSite = currentUser.site;
@@ -3083,6 +3124,67 @@ async function saveNewActivity() {
   renderStationTabs();
 }
 
+// ════════════════════════════════════════
+// IMPORT BoQ → activities
+// ════════════════════════════════════════
+// Each non-empty line becomes an activity. Columns split on tab (Excel paste)
+// or pipe: Name | Category | Notes. Only the name is required.
+function parseBoqText(text){
+  return String(text||'').split(/\r?\n/).reduce((rows,line)=>{
+    if(!line.trim()) return rows;
+    const parts = line.includes('\t') ? line.split('\t') : line.split('|');
+    const name=(parts[0]||'').trim();
+    if(!name) return rows;
+    rows.push({ name, cat:(parts[1]||'').trim(), notes:parts.slice(2).map(s=>s.trim()).filter(Boolean).join(' | ') });
+    return rows;
+  },[]);
+}
+function openImportBoq(){
+  if(!canEdit()){ showToast('You do not have permission to add activities.','error'); return; }
+  document.getElementById('boq-text').value='';
+  document.getElementById('boq-replace').checked=false;
+  document.getElementById('boq-cat').value='Other';
+  updateBoqPreview();
+  openModal('modal-import-boq');
+}
+function updateBoqPreview(){
+  const rows=parseBoqText(document.getElementById('boq-text').value);
+  const el=document.getElementById('boq-preview');
+  const btn=document.getElementById('boq-import-btn');
+  if(!rows.length){
+    el.innerHTML='<span style="color:var(--muted);">Nothing to import yet — paste your BoQ above.</span>';
+    btn.disabled=true; btn.textContent='Import activities'; return;
+  }
+  btn.disabled=false; btn.textContent=`Import ${rows.length} activit${rows.length===1?'y':'ies'}`;
+  const def=document.getElementById('boq-cat').value;
+  el.innerHTML=rows.slice(0,6).map(r=>`<div style="padding:3px 0;border-bottom:1px solid #f1f5f9;"><strong>${esc(r.name)}</strong> <span class="badge b-blue" style="font-size:9px;">${esc(r.cat||def)}</span>${r.notes?` <span style="color:var(--muted);font-size:11px;">${esc(r.notes)}</span>`:''}</div>`).join('')
+    + (rows.length>6?`<div style="padding:4px 0;color:var(--muted);">…and ${rows.length-6} more</div>`:'');
+}
+async function importBoq(){
+  if(!canEdit()){ showToast('You do not have permission to add activities.','error'); return; }
+  const rows=parseBoqText(document.getElementById('boq-text').value);
+  if(!rows.length){ showToast('No activities found — paste at least one line.','error'); return; }
+  const fallbackCat=document.getElementById('boq-cat').value;
+  const replace=document.getElementById('boq-replace').checked;
+  const base=Date.now();
+  const items=rows.map((r,i)=>({
+    id:'boq_'+base+'_'+i, name:r.name, cat:r.cat||fallbackCat,
+    status:'notstarted', pct:0, startdate:'', enddate:'',
+    notes:r.notes||'', completion:'', blockers:'', scopeItems:[],
+    addedBy:currentUser?.name||'', custom:true
+  }));
+  if(replace && state.works.length){
+    if(!await confirmAction(`This replaces all ${state.works.length} existing activities on “${getSiteDef(activeSite)?.name||'this station'}” with the ${items.length} imported ones. This cannot be undone.`,
+        {title:'Replace activities?', confirmLabel:'Replace', icon:'alert'})) return;
+  }
+  state.works = replace ? items : state.works.concat(items);
+  await saveSite();
+  closeModal('modal-import-boq');
+  activeFilter='all';
+  renderStats(); renderActivityList(); renderStationTabs();
+  showToast(`Imported ${items.length} activit${items.length===1?'y':'ies'}.`,'success');
+}
+
 function filterActs(f){
   activeFilter = f;
   // The stat cards are the filter control; show a Clear button when a filter is active.
@@ -3120,7 +3222,7 @@ function renderActivityList(){
     const freshSite = activeFilter==='all' && !state.works.length;
     const ico = activeFilter==='done' ? 'checkCircle' : 'tool';
     const msg = freshSite ? (canEdit()
-                  ? 'No activities yet. Tap <strong>+ Add Activity</strong> to start tracking work on this project.'
+                  ? 'No activities yet. Tap <strong>+ Add Activity</strong>, or <strong>Import BoQ</strong> to add them in bulk.'
                   : 'No activities have been added to this project yet.')
               : activeFilter==='done' ? 'No completed items yet.'
               : 'No items in this category.';
