@@ -1687,9 +1687,15 @@ function startApp() {
   editBtns.forEach(id=>{const el=document.getElementById(id);if(el)el.style.display=currentUser.role==='client'?'none':'';});
   // Load correct site
   if (currentUser.site!=='all') activeSite = currentUser.site;
-  loadSite(activeSite).then(async()=>{
-    if(state.archived) await leaveArchivedSite(activeSite);
-    else { renderStationTabs(); renderActivitiesPage(); }
+  // Load custom projects first so they're available as trackable sites/tabs.
+  loadCustomSitesFromCache();           // instant, from cache
+  loadCustomSites().finally(()=>{       // refresh from Firestore
+    // If the saved active site no longer exists (e.g. a deleted project), fall back.
+    if (!getSiteDef(activeSite)) { activeSite='ndeeba'; localStorage.setItem('bt_active',activeSite); }
+    loadSite(activeSite).then(async()=>{
+      if(state.archived) await leaveArchivedSite(activeSite);
+      else { renderStationTabs(); renderActivitiesPage(); }
+    });
   });
 }
 
@@ -2122,7 +2128,7 @@ async function renderAdmin() {
     users.sort((a,b)=>((a.status==='pending')?0:1)-((b.status==='pending')?0:1)||String(a.name||'').localeCompare(String(b.name||'')));
     const statusBadge={active:'b-green',pending:'b-amber',disabled:'b-red'};
     const selStyle='font-size:11px;padding:4px 6px;border:1.5px solid var(--border);border-radius:5px;font-family:inherit;background:white;';
-    const siteOpts=[['all','All Sites'],...Object.entries(SITE_DEFS).map(([k,d])=>[k,d.name])];
+    const siteOpts=[['all','All Sites'],...allSiteKeys().map(k=>[k,getSiteDef(k)?.name||k])];
     const pendingCount=users.filter(u=>u.status==='pending').length;
     wrap.innerHTML=`
     ${pendingCount?`<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:10px 14px;margin-bottom:12px;font-size:12px;color:#92400e;"><strong>${pendingCount} account${pendingCount>1?'s':''} awaiting approval.</strong> Pending accounts cannot see any site data until approved.</div>`:''}
@@ -2185,7 +2191,7 @@ function openReportBuilder(){
   const iso=d=>d.toISOString().slice(0,10);
   let draft={};
   try{draft=JSON.parse(localStorage.getItem('bt_report_draft_'+activeSite)||'{}');}catch(e){}
-  const def=SITE_DEFS[activeSite];
+  const def=getSiteDef(activeSite)||{name:'Project',sub:''};
   document.getElementById('rb-subject').value=draft.subject||`Progress Report — ${def.name}`;
   document.getElementById('rb-period-start').value=draft.periodStart||iso(start);
   document.getElementById('rb-period-end').value=draft.periodEnd||iso(end);
@@ -2249,7 +2255,7 @@ async function generateWordReport() {
     await loadScript('https://unpkg.com/docx@8.5.0/build/index.umd.js');
     if(!window.docx) throw new Error('The Word report library could not be loaded. Check your connection and try again.');
     const {Document,Packer,Paragraph,TextRun,Table,TableRow,TableCell,ImageRun,HeadingLevel,WidthType,BorderStyle,ShadingType,AlignmentType} = window.docx;
-    const p=state.project||{}; const def=SITE_DEFS[activeSite];
+    const p=state.project||{}; const def=getSiteDef(activeSite)||{name:(state.project&&state.project.name)||'Project',sub:''};
     const reportPhotoData=await collectReportPhotos(reportDetails);
     const today=new Date().toLocaleDateString('en-GB',{day:'2-digit',month:'long',year:'numeric'});
     const bdr={style:BorderStyle.SINGLE,size:1,color:'DDDDDD'};
@@ -2406,11 +2412,53 @@ function updateArchiveState(data) {
   return !wasArchived&&data.archived;
 }
 
+// ── Custom projects as fully trackable sites ──
+// customSites holds each custom project reshaped like a SITE_DEFS entry, keyed
+// by its project id (proj_…). Combined with SITE_DEFS, this lets custom
+// projects behave exactly like the built-in sites: station tabs, activities,
+// logs, reports and auto-archive all work against the same machinery.
+let customSites = {};
+function projectToSiteDef(p){
+  return {
+    name: p.name || 'Untitled Project',
+    sub: p.company || p.client || 'Custom Project',
+    color: p.color || '#f59e0b',
+    location: p.location || '',
+    custom: true,
+    defaultProject: {
+      company: p.company||'', name: p.name||'', client: p.client||'',
+      engineer: p.engineer||'', location: p.location||'',
+      start: p.start||'', end: p.end||'', sum: p.sum||'', foreman: p.foreman||''
+    },
+    defaultWorks: []   // custom sites start with no activities; the user adds them
+  };
+}
+function getSiteDef(k){ return SITE_DEFS[k] || customSites[k] || null; }
+function allSiteKeys(){ return [...Object.keys(SITE_DEFS), ...Object.keys(customSites)]; }
+function rebuildCustomSites(projects){
+  customSites = {};
+  (projects||[]).forEach(p=>{ if(p && p.id) customSites[p.id] = projectToSiteDef(p); });
+}
+function loadCustomSitesFromCache(){
+  try { rebuildCustomSites(JSON.parse(localStorage.getItem('bt_custom_projects')||'[]')); }
+  catch(e){ customSites = {}; }
+}
+async function loadCustomSites(){
+  try {
+    const projects = await fsList('projects');
+    localStorage.setItem('bt_custom_projects', JSON.stringify(projects));
+    rebuildCustomSites(projects);
+  } catch(e){
+    loadCustomSitesFromCache();
+  }
+}
+
 // ── Default / localStorage fallback for a site ──
 function defaultSiteData(k) {
   const raw = localStorage.getItem('bt_' + k);
   if (raw) { try { const d=JSON.parse(raw); d.expenses=d.expenses||[]; d.materials=d.materials||[]; d.equipment=d.equipment||[]; d.archived=!!d.archived; d.archivedAt=d.archivedAt||''; d.archiveSuppressed=!!d.archiveSuppressed; updateArchiveState(d); return d; } catch(e) {} }
-  const d = SITE_DEFS[k];
+  const d = getSiteDef(k);
+  if (!d) return { project:{}, works:[], logs:[], labour:[], instructions:[], expenses:[], materials:[], equipment:[], archived:false, archivedAt:'', archiveSuppressed:false };
   return { project: { ...d.defaultProject }, works: d.defaultWorks.map(w => ({ ...w })), logs: [], labour: [], instructions: [], expenses: [], materials: [], equipment: [], archived:false, archivedAt:'', archiveSuppressed:false };
 }
 
@@ -2434,7 +2482,7 @@ async function saveSite() {
   };
   localStorage.setItem('bt_' + activeSite, JSON.stringify(data));
   if(newlyArchived){
-    showToast(`${SITE_DEFS[activeSite]?.name||'Site'} completed and archived automatically.`,'success',5000);
+    showToast(`${getSiteDef(activeSite)?.name||'Site'} completed and archived automatically.`,'success',5000);
     renderStationTabs();
   }
   try {
@@ -2508,8 +2556,15 @@ async function switchSite(k) {
   renderActivitiesPage();
 }
 
+// Open a custom project as the active trackable site and jump to its Activities page.
+async function trackProject(id){
+  await switchSite(id);
+  const tab=document.querySelector('.nav-tabs .nav-tab');   // the Activities tab
+  if(tab) goPage('activities', tab);
+}
+
 async function leaveArchivedSite(archivedSite) {
-  const nextSite=Object.keys(SITE_DEFS).find(k=>k!==archivedSite&&!getSiteData(k).archived);
+  const nextSite=allSiteKeys().find(k=>k!==archivedSite&&!getSiteData(k).archived);
   if(nextSite){
     activeSite=nextSite;
     localStorage.setItem('bt_active',nextSite);
@@ -2605,10 +2660,10 @@ function goPage(page, el){
 // ════════════════════════════════════════
 function renderStationTabs(){
   const wrap = document.getElementById('station-tabs');
-  const siteRows=Object.keys(SITE_DEFS).map(k=>({k,data:getSiteData(k)}));
+  const siteRows=allSiteKeys().map(k=>({k,data:getSiteData(k)}));
   const archivedCount=siteRows.filter(row=>row.data.archived).length;
   const activeTabs=siteRows.filter(row=>!row.data.archived).map(({k,data:d})=>{
-    const def = SITE_DEFS[k];
+    const def = getSiteDef(k);
     const pct = avgPct(d.works);
     const isActive = k===activeSite;
     return `<button type="button" class="station-tab ${isActive?'active':''}" ${isActive?'aria-current="true"':''} onclick="switchSite('${k}')" style="${isActive?'border-bottom-color:'+def.color:''}">
@@ -2633,8 +2688,8 @@ function renderActivitiesPage(){
   renderStats();
   renderActivityList();
   // update topbar badge
-  const def = SITE_DEFS[activeSite];
-  document.getElementById('bar-site-name').textContent = def.name+' — '+def.sub;
+  const def = getSiteDef(activeSite);
+  if(def) document.getElementById('bar-site-name').textContent = def.name + (def.sub ? ' — '+def.sub : '');
 }
 
 function renderStats(){
@@ -2645,7 +2700,7 @@ function renderStats(){
   const notstarted = w.filter(x=>(!x.status||x.status==='notstarted')&&x.pct===0).length;
   const onhold = w.filter(x=>x.status==='onhold').length;
   const pct = avgPct(w);
-  const def = SITE_DEFS[activeSite];
+  const def = getSiteDef(activeSite);
 
   document.getElementById('stats-strip').innerHTML = [
     {label:'Total Items',val:total,col:'#6b7280',f:'all',sub:'all activities'},
@@ -2662,7 +2717,7 @@ function renderStats(){
 
   document.getElementById('overall-bar-fill').style.width = pct+'%';
   document.getElementById('overall-bar-pct').textContent = pct+'%';
-  document.getElementById('bar-site-name').textContent = def.name+' — '+def.sub;
+  if(def) document.getElementById('bar-site-name').textContent = def.name + (def.sub ? ' — '+def.sub : '');
 }
 
 // ════════════════════════════════════════
@@ -2752,28 +2807,35 @@ async function saveProject_custom() {
     projects.unshift(project);
   }
   localStorage.setItem('bt_custom_projects', JSON.stringify(projects));
+  rebuildCustomSites(projects);   // make it (or the edit) available as a trackable site
   closeModal('modal-add-project');
   renderProjects();
-  // Also prompt to switch to this project's site data
+  renderStationTabs();            // new project now appears as a station tab
   if (!editProjectId) {
-    renderStationTabs(); // refresh tabs in case
+    showToast('Project created — it now has its own tab. Tap “Track” to start logging activities.','success',4500);
   }
 }
 
 async function deleteProject(id) {
-  if (!await confirmAction('This project will be permanently deleted. This cannot be undone.',{title:'Delete project?'})) return;
+  if (!await confirmAction('This project and all its tracked activities, logs and data will be permanently deleted. This cannot be undone.',{title:'Delete project?'})) return;
   try { await fsDelete('projects', id); } catch(e) {}
+  try { await fsDelete('sites', id); } catch(e) {}   // remove its tracked site data too
+  localStorage.removeItem('bt_' + id);
   let projects = JSON.parse(localStorage.getItem('bt_custom_projects') || '[]');
   projects = projects.filter(x => x.id !== id);
   localStorage.setItem('bt_custom_projects', JSON.stringify(projects));
+  rebuildCustomSites(projects);
+  // If we were viewing the deleted project, fall back to a built-in site.
+  if (activeSite === id) { await switchSite('ndeeba'); }
   renderProjects();
+  renderStationTabs();
 }
 
 function renderArchivedSites(){
   const section=document.getElementById('archived-sites-section');
   const wrap=document.getElementById('archived-sites-list');
   if(!section||!wrap) return;
-  const archived=Object.keys(SITE_DEFS).map(k=>({k,def:SITE_DEFS[k],data:getSiteData(k)})).filter(row=>row.data.archived);
+  const archived=allSiteKeys().map(k=>({k,def:getSiteDef(k),data:getSiteData(k)})).filter(row=>row.def&&row.data.archived);
   section.style.display=archived.length?'':'none';
   wrap.innerHTML=archived.map(({k,def,data})=>{
     const done=(data.works||[]).filter(w=>w.status==='done'||Number(w.pct)===100).length;
@@ -2797,7 +2859,7 @@ async function reopenArchivedSite(k){
   await saveSite();
   renderStationTabs();
   renderArchivedSites();
-  showToast(`${SITE_DEFS[k].name} reopened. It will archive again after work becomes incomplete and is completed again.`,'success',5000);
+  showToast(`${getSiteDef(k)?.name||'Site'} reopened. It will archive again after work becomes incomplete and is completed again.`,'success',5000);
 }
 
 async function renderProjects() {
@@ -2819,6 +2881,8 @@ async function renderProjects() {
   // Normalise to a numeric timestamp: createdAt (ISO) → ms, else the proj_<ms> id, else 0.
   const projTime = p => Date.parse(p.createdAt) || parseInt(String(p.id).replace(/\D/g, ''), 10) || 0;
   projects.sort((a, b) => projTime(b) - projTime(a));
+  rebuildCustomSites(projects);   // keep trackable-site registry + tabs in sync
+  renderStationTabs();
   if (!projects.length) {
     wrap.innerHTML = `<div class="empty"><div class="empty-ico"><span class="ico" data-ico="building"></span></div><p>No custom projects yet.<br>Tap <strong>+ New Project</strong> to create one.</p></div>`;
     return;
@@ -2844,7 +2908,8 @@ async function renderProjects() {
           </div>
         </div>
         <div style="display:flex;gap:6px;flex-shrink:0;">
-          <button class="btn btn-ghost btn-sm" onclick="openEditProject('${jsArg(p.id)}')"><span class="ico" data-ico="pencil"></span> Edit</button>
+          <button class="btn btn-amber btn-sm" onclick="trackProject('${jsArg(p.id)}')"><span class="ico" data-ico="clipboard"></span> Track</button>
+          ${canEdit()?`<button class="btn btn-ghost btn-sm" onclick="openEditProject('${jsArg(p.id)}')"><span class="ico" data-ico="pencil"></span> Edit</button>`:''}
           ${currentUser?.role==='superior' ? `<button class="btn btn-danger btn-sm" onclick="deleteProject('${jsArg(p.id)}')"><span class="ico" data-ico="trash"></span></button>` : ''}
         </div>
       </div>
@@ -2920,7 +2985,7 @@ async function toggleScopeItem(activityId,scopeId,done) {
 
 // ── Add new activity ──
 function openAddActivity() {
-  const def = SITE_DEFS[activeSite];
+  const def = getSiteDef(activeSite);
   document.getElementById('na-name').value = '';
   document.getElementById('na-cat').selectedIndex = 0;
   document.getElementById('na-status').value = 'notstarted';
@@ -2999,7 +3064,14 @@ function renderActivityList(){
   document.getElementById('act-list-label').textContent = `${label} (${works.length})`;
 
   if(!works.length){
-    wrap.innerHTML=`<div class="empty"><div class="empty-ico">${activeFilter==='done'?'<span class="ico" data-ico="checkCircle"></span>':'<span class="ico" data-ico="tool"></span>'}</div><p>${activeFilter==='done'?'No completed items yet.':'No items in this category.'}</p></div>`;
+    const freshSite = activeFilter==='all' && !state.works.length;
+    const ico = activeFilter==='done' ? 'checkCircle' : 'tool';
+    const msg = freshSite ? (canEdit()
+                  ? 'No activities yet. Tap <strong>+ Add Activity</strong> to start tracking work on this project.'
+                  : 'No activities have been added to this project yet.')
+              : activeFilter==='done' ? 'No completed items yet.'
+              : 'No items in this category.';
+    wrap.innerHTML=`<div class="empty"><div class="empty-ico"><span class="ico" data-ico="${ico}"></span></div><p>${msg}</p></div>`;
     return;
   }
 
@@ -3414,7 +3486,7 @@ async function saveProject(){
 function renderReport(){
   const wrap=document.getElementById('report-content');
   const p=state.project||{};
-  const def=SITE_DEFS[activeSite];
+  const def=getSiteDef(activeSite)||{name:(state.project&&state.project.name)||'Project',sub:''};
   const today=new Date().toLocaleDateString('en-GB',{day:'2-digit',month:'long',year:'numeric'});
   const w=state.works;
   const done=w.filter(x=>x.status==='done'||x.pct===100).length;
