@@ -2815,6 +2815,10 @@ async function renderProjects() {
     // Fall back to localStorage
     projects = JSON.parse(localStorage.getItem('bt_custom_projects') || '[]');
   }
+  // Firestore returns documents by ID ascending (oldest first); show newest first.
+  // Normalise to a numeric timestamp: createdAt (ISO) → ms, else the proj_<ms> id, else 0.
+  const projTime = p => Date.parse(p.createdAt) || parseInt(String(p.id).replace(/\D/g, ''), 10) || 0;
+  projects.sort((a, b) => projTime(b) - projTime(a));
   if (!projects.length) {
     wrap.innerHTML = `<div class="empty"><div class="empty-ico"><span class="ico" data-ico="building"></span></div><p>No custom projects yet.<br>Tap <strong>+ New Project</strong> to create one.</p></div>`;
     return;
