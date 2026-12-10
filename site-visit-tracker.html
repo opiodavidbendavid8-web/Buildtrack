@@ -100,6 +100,21 @@ body{font-family:'Nunito Sans',system-ui,sans-serif;background:var(--bg);color:v
 .overall-bar-track{flex:1;height:10px;background:#e2e8f0;border-radius:20px;overflow:hidden;}
 .overall-bar-fill{height:100%;border-radius:20px;background:linear-gradient(90deg,var(--accent2),var(--success));transition:width .5s cubic-bezier(.4,0,.2,1);}
 .overall-bar-pct{font-family:'Syne',sans-serif;font-size:18px;font-weight:800;color:var(--accent2);white-space:nowrap;min-width:48px;text-align:right;}
+/* Schedule & Forecast module */
+.sched{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:16px 18px;margin-bottom:16px;box-shadow:var(--shadow-sm);}
+.sched-hd{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px;}
+.sched-title{font-family:'Syne',sans-serif;font-weight:800;font-size:14px;display:flex;align-items:center;gap:8px;color:var(--ink);}
+.sched-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;}
+.sched-tile{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px 12px;}
+.sched-tile-label{font-size:10px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:var(--muted);margin-bottom:3px;}
+.sched-tile-val{font-family:'Syne',sans-serif;font-size:17px;font-weight:800;color:var(--ink);line-height:1.2;}
+.sched-tile-sub{font-size:11px;color:var(--muted);margin-top:2px;}
+.sched-timeline{margin-top:12px;}
+.sched-timeline-track{position:relative;height:8px;background:#e2e8f0;border-radius:20px;overflow:hidden;}
+.sched-timeline-elapsed{position:absolute;left:0;top:0;height:100%;background:var(--accent2);opacity:.35;}
+.sched-timeline-done{position:absolute;left:0;top:0;height:100%;background:linear-gradient(90deg,var(--accent2),var(--success));border-radius:20px;}
+.sched-note{font-size:12px;color:var(--muted);margin-top:10px;line-height:1.5;}
+.sched-empty{background:var(--card);border:1px dashed var(--border2);border-radius:var(--radius);padding:16px 18px;margin-bottom:16px;font-size:13px;color:var(--muted);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;}
 
 /* SECTION HEADER */
 .sec-hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;flex-wrap:wrap;gap:10px;}
@@ -624,6 +639,9 @@ button:focus-visible,.btn:focus-visible,.nav-tab:focus-visible,.station-tab:focu
       <div class="overall-bar-track"><div class="overall-bar-fill" id="overall-bar-fill" style="width:0%"></div></div>
       <div class="overall-bar-pct" id="overall-bar-pct">0%</div>
     </div>
+
+    <!-- Schedule & Forecast module -->
+    <div id="schedule-card"></div>
 
     <!-- Activity List Header -->
     <div class="sec-hd">
@@ -2761,10 +2779,101 @@ function openArchivedSites(){
 // ════════════════════════════════════════
 function renderActivitiesPage(){
   renderStats();
+  renderSchedule();
   renderActivityList();
   // update topbar badge
   const def = getSiteDef(activeSite);
   if(def) document.getElementById('bar-site-name').textContent = def.name + (def.sub ? ' — '+def.sub : '');
+}
+
+// ── Schedule & Forecast: how long the project will take and when it is likely
+//    to finish, based on the elapsed time and the current progress rate. ──
+function fmtDuration(days){
+  days=Math.max(0,Math.round(days));
+  if(days===0) return 'today';
+  if(days<14) return days+' day'+(days===1?'':'s');
+  if(days<70){ const w=Math.round(days/7); return w+' week'+(w===1?'':'s'); }
+  const m=Math.round(days/30.44); return m+' month'+(m===1?'':'s');
+}
+function renderSchedule(){
+  const el=document.getElementById('schedule-card');
+  if(!el) return;
+  const p=state.project||{};
+  const works=state.works||[];
+  const pct=avgPct(works);
+  const MS=86400000;
+  const parse=s=>s?new Date(s+'T00:00:00'):null;
+  const today=new Date(); today.setHours(0,0,0,0);
+  // Start reference: planned contract start, else the earliest activity start date.
+  const actStarts=works.map(w=>parse(w.startdate)).filter(Boolean).sort((a,b)=>a-b);
+  const start=parse(p.start)||actStarts[0]||null;
+  const target=parse(p.end);
+
+  const emptyCard=(msg,showBtn)=>`<div class="sched-empty"><span><span class="ico" data-ico="calendar"></span> ${msg}</span>${showBtn&&canEdit()?`<button class="btn btn-ghost btn-sm" onclick="openProjectSetup()">Set project dates</button>`:''}</div>`;
+
+  if(!works.length){ el.innerHTML=emptyCard('Add activities (or import a BoQ) to forecast how long this project will take.',false); hydrateIcons(el); return; }
+  if(!start){ el.innerHTML=emptyCard('Set a contract start date to forecast the completion date.',true); hydrateIcons(el); return; }
+
+  const elapsed=Math.max(0,Math.round((today-start)/MS));
+  // Forecast finish from current velocity (% per day).
+  let forecastFinish=null, daysLeft=null, note='', verdict='', verdictClass='b-blue';
+  if(pct>=100){
+    const ends=works.map(w=>parse(w.enddate)).filter(Boolean).sort((a,b)=>b-a);
+    forecastFinish=ends[0]||today; verdict='Complete'; verdictClass='b-green';
+    note='All activities are complete.';
+  } else if(pct<=0 || elapsed<=0){
+    verdict='No data yet'; verdictClass='b-amber';
+    note='Update activity progress (or set a start date in the past) to forecast a finish date.';
+  } else {
+    const velPerDay=pct/elapsed;                 // % completed per day so far
+    daysLeft=Math.ceil((100-pct)/velPerDay);
+    forecastFinish=new Date(today.getTime()+daysLeft*MS);
+    if(target){
+      const variance=Math.round((forecastFinish-target)/MS);
+      if(variance<=0){ verdict='On track'; verdictClass='b-green'; note=variance<0?`Forecast to finish ${fmtDuration(-variance)} ahead of the planned date.`:'Forecast to finish on the planned date.'; }
+      else { verdict='Behind'; verdictClass='b-red'; note=`Forecast to finish ${fmtDuration(variance)} after the planned completion date.`; }
+    } else {
+      verdict='Forecast'; verdictClass='b-blue';
+      note='Set a planned completion date to see whether the project is on track.';
+    }
+  }
+
+  const velWeek = (pct>0&&elapsed>0&&pct<100) ? (pct/elapsed*7) : 0;
+  const plannedDur = (start&&target)?Math.max(0,Math.round((target-start)/MS)):null;
+  // Timeline bar: elapsed share of planned window + progress share.
+  const timePct = plannedDur? Math.min(100,Math.round(elapsed/plannedDur*100)) : 0;
+
+  const tiles=[];
+  tiles.push(`<div class="sched-tile"><div class="sched-tile-label">Progress</div><div class="sched-tile-val">${pct}%</div><div class="sched-tile-sub">${works.filter(w=>w.status==='done'||Number(w.pct)===100).length}/${works.length} activities done</div></div>`);
+  if(plannedDur!=null) tiles.push(`<div class="sched-tile"><div class="sched-tile-label">Planned duration</div><div class="sched-tile-val">${fmtDuration(plannedDur)}</div><div class="sched-tile-sub">${fmtDate(p.start)} → ${fmtDate(p.end)}</div></div>`);
+  tiles.push(`<div class="sched-tile"><div class="sched-tile-label">Time elapsed</div><div class="sched-tile-val">${fmtDuration(elapsed)}</div><div class="sched-tile-sub">${plannedDur?timePct+'% of plan':'since '+fmtDate(start.toISOString().slice(0,10))}</div></div>`);
+  if(velWeek>0) tiles.push(`<div class="sched-tile"><div class="sched-tile-label">Current pace</div><div class="sched-tile-val">${velWeek.toFixed(1)}%<span style="font-size:11px;font-weight:600;">/wk</span></div><div class="sched-tile-sub">${daysLeft!=null?fmtDuration(daysLeft)+' remaining':''}</div></div>`);
+  tiles.push(`<div class="sched-tile" style="border-color:var(--accent2);"><div class="sched-tile-label">Likely completion</div><div class="sched-tile-val">${forecastFinish?fmtDate(forecastFinish.toISOString().slice(0,10)):'—'}</div><div class="sched-tile-sub">${pct>=100?'actual':'forecast'}</div></div>`);
+
+  let timeline='';
+  if(plannedDur){
+    const doneW=Math.min(100,pct);
+    timeline=`<div class="sched-timeline">
+      <div class="sched-timeline-track">
+        <div class="sched-timeline-elapsed" style="width:${timePct}%"></div>
+        <div class="sched-timeline-done" style="width:${doneW}%"></div>
+      </div>
+      <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--muted);margin-top:4px;">
+        <span>${fmtDate(p.start)}</span><span>${timePct}% time used · ${pct}% work done</span><span>${fmtDate(p.end)}</span>
+      </div>
+    </div>`;
+  }
+
+  el.innerHTML=`<div class="sched">
+    <div class="sched-hd">
+      <div class="sched-title"><span class="ico" data-ico="calendar"></span> Schedule &amp; Forecast</div>
+      <span class="badge ${verdictClass}">${verdict}</span>
+    </div>
+    <div class="sched-grid">${tiles.join('')}</div>
+    ${timeline}
+    ${note?`<div class="sched-note">${note}</div>`:''}
+  </div>`;
+  hydrateIcons(el);
 }
 
 function renderStats(){
