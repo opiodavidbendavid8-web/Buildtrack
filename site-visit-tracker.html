@@ -2072,11 +2072,17 @@ async function fsUpdate(col, docId, data) {
   if (!res.ok) throw new Error(`Firestore UPDATE failed: ${res.status}`);
 }
 
+// Populate a <select> with "All Sites" + every built-in and custom (trackable) site.
+function fillSiteSelect(selectId, selected='all'){
+  const sel=document.getElementById(selectId); if(!sel) return;
+  const opts=[['all','All Sites'],...allSiteKeys().map(k=>[k,getSiteDef(k)?.name||k])];
+  sel.innerHTML=opts.map(([k,label])=>`<option value="${escAttr(k)}"${k===selected?' selected':''}>${esc(label)}</option>`).join('');
+}
 function openAddUser() {
   if (currentUser?.role !== 'superior') { showToast('Only a superior can add users.','error'); return; }
   ['u-name','u-email','u-pass'].forEach(id=>document.getElementById(id).value='');
   document.getElementById('u-role').value='foreman';
-  document.getElementById('u-site').value='all';
+  fillSiteSelect('u-site','all');   // include custom projects as assignable sites
   openModal('modal-user');
 }
 async function saveUser() {
