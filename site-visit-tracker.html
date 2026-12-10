@@ -2434,10 +2434,14 @@ function projectToSiteDef(p){
   };
 }
 function getSiteDef(k){ return SITE_DEFS[k] || customSites[k] || null; }
-function allSiteKeys(){ return [...Object.keys(SITE_DEFS), ...Object.keys(customSites)]; }
+// Custom projects come first (before the built-in sites) in the station tab row.
+function allSiteKeys(){ return [...Object.keys(customSites), ...Object.keys(SITE_DEFS)]; }
+// Newest-first ordering key: createdAt (ISO) → ms, else the proj_<ms> id, else 0.
+function projTime(p){ return Date.parse(p&&p.createdAt) || parseInt(String(p&&p.id).replace(/\D/g,''),10) || 0; }
 function rebuildCustomSites(projects){
   customSites = {};
-  (projects||[]).forEach(p=>{ if(p && p.id) customSites[p.id] = projectToSiteDef(p); });
+  // Insert newest first so the most recent custom project leads the tabs.
+  [...(projects||[])].sort((a,b)=>projTime(b)-projTime(a)).forEach(p=>{ if(p && p.id) customSites[p.id] = projectToSiteDef(p); });
 }
 function loadCustomSitesFromCache(){
   try { rebuildCustomSites(JSON.parse(localStorage.getItem('bt_custom_projects')||'[]')); }
@@ -2878,8 +2882,6 @@ async function renderProjects() {
     projects = JSON.parse(localStorage.getItem('bt_custom_projects') || '[]');
   }
   // Firestore returns documents by ID ascending (oldest first); show newest first.
-  // Normalise to a numeric timestamp: createdAt (ISO) → ms, else the proj_<ms> id, else 0.
-  const projTime = p => Date.parse(p.createdAt) || parseInt(String(p.id).replace(/\D/g, ''), 10) || 0;
   projects.sort((a, b) => projTime(b) - projTime(a));
   rebuildCustomSites(projects);   // keep trackable-site registry + tabs in sync
   renderStationTabs();
