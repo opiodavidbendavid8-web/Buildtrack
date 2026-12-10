@@ -630,6 +630,7 @@ button:focus-visible,.btn:focus-visible,.nav-tab:focus-visible,.station-tab:focu
       <h2 id="act-list-label">All Activities</h2>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
         <button class="btn btn-ghost btn-sm" id="btn-clear-filter" onclick="filterActs('all')" style="display:none;">✕ Clear filter</button>
+        <button class="btn btn-ghost btn-sm" id="btn-archive-station" onclick="archiveCurrentStation()"><span class="ico" data-ico="archive"></span> Archive station</button>
         <button class="btn btn-amber btn-sm" id="btn-add-activity" onclick="openAddActivity()">+ Add Activity</button>
       </div>
     </div>
@@ -1456,7 +1457,9 @@ const ICONS = {
   logout:'<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/>',
   plus:'<path d="M12 5v14M5 12h14"/>',
   check:'<path d="M20 6 9 17l-5-5"/>',
-  x:'<path d="M18 6 6 18M6 6l12 12"/>'
+  x:'<path d="M18 6 6 18M6 6l12 12"/>',
+  archive:'<rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
+  restore:'<rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="m9 13 3-3 3 3"/><path d="M12 10v6"/>'
 };
 function svgIcon(name){
   const p = ICONS[name]; if(!p) return '';
@@ -1683,7 +1686,7 @@ function startApp() {
   if (currentUser.role==='superior'||currentUser.role==='engineer') document.getElementById('btn-word-report').style.display='';
   // Hide edit buttons for client (and restore them for everyone else,
   // in case a client signed out and a staff member signed in after).
-  const editBtns = ['btn-new-log','btn-new-expense','btn-new-material','btn-new-equipment','btn-add-activity','btn-add-project','btn-project-info'];
+  const editBtns = ['btn-new-log','btn-new-expense','btn-new-material','btn-new-equipment','btn-add-activity','btn-archive-station','btn-add-project','btn-project-info'];
   editBtns.forEach(id=>{const el=document.getElementById(id);if(el)el.style.display=currentUser.role==='client'?'none':'';});
   // Load correct site
   if (currentUser.site!=='all') activeSite = currentUser.site;
@@ -2399,21 +2402,31 @@ let activeSite = localStorage.getItem('bt_active') || 'ndeeba';
 let activeFilter = 'all';
 let editActId = null;
 let editLogId = null;
-let state = { project: null, works: [], logs: [], labour: [], instructions: [], expenses: [], materials: [], equipment: [], archived:false, archivedAt:'', archiveSuppressed:false };
+let state = { project: null, works: [], logs: [], labour: [], instructions: [], expenses: [], materials: [], equipment: [], archived:false, archivedAt:'', archiveSuppressed:false, manualArchive:false };
 
 function isSiteComplete(works=[]) {
   return works.length>0 && works.every(w=>w.status==='done'||Number(w.pct)===100);
 }
+// Resolves the archived flag from three inputs, in priority order:
+//  1. manualArchive — the user archived this station by hand; stays archived
+//     regardless of completion until they unarchive it.
+//  2. auto-archive — a 100%-complete site archives itself, unless suppressed
+//     (archiveSuppressed is set when a completed site is reopened).
 function updateArchiveState(data) {
   const complete=isSiteComplete(data.works||[]);
   const wasArchived=!!data.archived;
-  if(!complete){
+  if(data.manualArchive){
+    data.archived=true;
+    data.archivedAt=data.archivedAt||new Date().toISOString();
+  } else if(!complete){
     data.archived=false;
     data.archivedAt='';
     data.archiveSuppressed=false;
   } else if(!data.archiveSuppressed){
     data.archived=true;
     data.archivedAt=data.archivedAt||new Date().toISOString();
+  } else {
+    data.archived=false;   // completed but reopened (suppressed)
   }
   return !wasArchived&&data.archived;
 }
@@ -2466,10 +2479,10 @@ async function loadCustomSites(){
 // ── Default / localStorage fallback for a site ──
 function defaultSiteData(k) {
   const raw = localStorage.getItem('bt_' + k);
-  if (raw) { try { const d=JSON.parse(raw); d.expenses=d.expenses||[]; d.materials=d.materials||[]; d.equipment=d.equipment||[]; d.archived=!!d.archived; d.archivedAt=d.archivedAt||''; d.archiveSuppressed=!!d.archiveSuppressed; updateArchiveState(d); return d; } catch(e) {} }
+  if (raw) { try { const d=JSON.parse(raw); d.expenses=d.expenses||[]; d.materials=d.materials||[]; d.equipment=d.equipment||[]; d.archived=!!d.archived; d.archivedAt=d.archivedAt||''; d.archiveSuppressed=!!d.archiveSuppressed; d.manualArchive=!!d.manualArchive; updateArchiveState(d); return d; } catch(e) {} }
   const d = getSiteDef(k);
-  if (!d) return { project:{}, works:[], logs:[], labour:[], instructions:[], expenses:[], materials:[], equipment:[], archived:false, archivedAt:'', archiveSuppressed:false };
-  return { project: { ...d.defaultProject }, works: d.defaultWorks.map(w => ({ ...w })), logs: [], labour: [], instructions: [], expenses: [], materials: [], equipment: [], archived:false, archivedAt:'', archiveSuppressed:false };
+  if (!d) return { project:{}, works:[], logs:[], labour:[], instructions:[], expenses:[], materials:[], equipment:[], archived:false, archivedAt:'', archiveSuppressed:false, manualArchive:false };
+  return { project: { ...d.defaultProject }, works: d.defaultWorks.map(w => ({ ...w })), logs: [], labour: [], instructions: [], expenses: [], materials: [], equipment: [], archived:false, archivedAt:'', archiveSuppressed:false, manualArchive:false };
 }
 
 // ── Save active site to Firestore + localStorage ──
@@ -2488,11 +2501,14 @@ async function saveSite() {
     archived:     !!state.archived,
     archivedAt:   state.archivedAt   || '',
     archiveSuppressed: !!state.archiveSuppressed,
+    manualArchive: !!state.manualArchive,
     updatedAt:    new Date().toISOString()
   };
   localStorage.setItem('bt_' + activeSite, JSON.stringify(data));
   if(newlyArchived){
-    showToast(`${getSiteDef(activeSite)?.name||'Site'} completed and archived automatically.`,'success',5000);
+    showToast(state.manualArchive
+      ? `${getSiteDef(activeSite)?.name||'Station'} archived. Unarchive it anytime from Projects → Archived.`
+      : `${getSiteDef(activeSite)?.name||'Site'} completed and archived automatically.`,'success',5000);
     renderStationTabs();
   }
   try {
@@ -2523,10 +2539,12 @@ async function loadSite(k) {
       state.archived     = !!data.archived;
       state.archivedAt   = data.archivedAt   || '';
       state.archiveSuppressed = !!data.archiveSuppressed;
+      state.manualArchive = !!data.manualArchive;
       updateArchiveState(state);
       data.archived=state.archived;
       data.archivedAt=state.archivedAt;
       data.archiveSuppressed=state.archiveSuppressed;
+      data.manualArchive=state.manualArchive;
       localStorage.setItem('bt_' + k, JSON.stringify(data));
     } else {
       const def = defaultSiteData(k);
@@ -2534,7 +2552,7 @@ async function loadSite(k) {
       state.logs = def.logs; state.labour = def.labour;
       state.instructions = def.instructions;
       state.expenses = []; state.materials = []; state.equipment = [];
-      state.archived=false; state.archivedAt=''; state.archiveSuppressed=false;
+      state.archived=false; state.archivedAt=''; state.archiveSuppressed=false; state.manualArchive=false;
       await saveSite();
     }
     setSyncStatus('live');
@@ -2545,7 +2563,7 @@ async function loadSite(k) {
     state.logs = def.logs; state.labour = def.labour;
     state.instructions = def.instructions;
     state.expenses = def.expenses||[]; state.materials = def.materials||[]; state.equipment = def.equipment||[];
-    state.archived=!!def.archived; state.archivedAt=def.archivedAt||''; state.archiveSuppressed=!!def.archiveSuppressed;
+    state.archived=!!def.archived; state.archivedAt=def.archivedAt||''; state.archiveSuppressed=!!def.archiveSuppressed; state.manualArchive=!!def.manualArchive;
     setSyncStatus('error');
   }
 }
@@ -2610,12 +2628,13 @@ function showToast(message, type='info', ms=3200){
 }
 
 // ── Promise-based confirm dialog (replaces confirm) ──
-function confirmAction(message, {title='Please confirm', confirmLabel='Delete', danger=true, icon='<span class="ico" data-ico="trash"></span>'}={}){
+function confirmAction(message, {title='Please confirm', confirmLabel='Delete', danger=true, icon='trash'}={}){
   return new Promise(resolve=>{
     const ov=document.getElementById('confirm-overlay');
     document.getElementById('confirm-heading').textContent=title;
     document.getElementById('confirm-msg').textContent=message;
-    document.getElementById('confirm-ico').textContent=icon;
+    const icoEl=document.getElementById('confirm-ico');
+    icoEl.className='ico'; icoEl.innerHTML=svgIcon(icon);
     const okBtn=document.getElementById('confirm-ok');
     const cancelBtn=document.getElementById('confirm-cancel');
     okBtn.textContent=confirmLabel;
@@ -2853,28 +2872,49 @@ function renderArchivedSites(){
   const archived=allSiteKeys().map(k=>({k,def:getSiteDef(k),data:getSiteData(k)})).filter(row=>row.def&&row.data.archived);
   section.style.display=archived.length?'':'none';
   wrap.innerHTML=archived.map(({k,def,data})=>{
-    const done=(data.works||[]).filter(w=>w.status==='done'||Number(w.pct)===100).length;
+    const works=data.works||[];
+    const done=works.filter(w=>w.status==='done'||Number(w.pct)===100).length;
+    const pct=avgPct(works);
+    const manual=!!data.manualArchive;
+    const how=manual?'Archived manually':'Completed & archived';
+    const badge=pct>=100?'<span class="badge b-green">100%</span>':`<span class="badge b-amber">${pct}%</span>`;
     return `<div class="archive-card">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
-        <div><div class="archive-card-title">${esc(def.name)}</div><div class="archive-card-meta">${esc(def.sub)} · ${done} activities completed<br>Archived ${data.archivedAt?fmtDate(data.archivedAt.slice(0,10)):'automatically'}</div></div>
-        <span class="badge b-green">100%</span>
+        <div><div class="archive-card-title">${esc(def.name)}</div><div class="archive-card-meta">${esc(def.sub)} · ${done}/${works.length} activities done<br>${how} ${data.archivedAt?'· '+fmtDate(data.archivedAt.slice(0,10)):''}</div></div>
+        ${badge}
       </div>
-      ${canEdit()?`<button type="button" class="btn btn-ghost btn-sm" style="margin-top:12px;" onclick="reopenArchivedSite('${jsArg(k)}')">Reopen Site</button>`:''}
+      ${canEdit()?`<button type="button" class="btn btn-ghost btn-sm" style="margin-top:12px;" onclick="reopenArchivedSite('${jsArg(k)}')">${svgIcon('restore')} Unarchive</button>`:''}
     </div>`;
   }).join('');
+}
+
+// Manually archive the station currently being viewed, even if it is not 100%
+// complete. It moves to the Archived section and the user is switched to the
+// next available station.
+async function archiveCurrentStation(){
+  if(!canEdit()){ showToast('You do not have permission to archive stations.','error'); return; }
+  const name=getSiteDef(activeSite)?.name||'this station';
+  if(!await confirmAction(`“${name}” will be moved to the Archived section. Its data is kept and it still counts toward reports — you can unarchive it anytime.`,
+      {title:'Archive station?', confirmLabel:'Archive', danger:false, icon:'archive'})) return;
+  state.manualArchive=true;
+  state.archiveSuppressed=false;
+  state.archivedAt=state.archivedAt||new Date().toISOString();
+  await saveSite();   // updateArchiveState → archived, then leaveArchivedSite switches away
 }
 
 async function reopenArchivedSite(k){
   activeSite=k;
   localStorage.setItem('bt_active',k);
   await loadSite(k);
+  state.manualArchive=false;
   state.archived=false;
   state.archivedAt='';
-  state.archiveSuppressed=true;
+  state.archiveSuppressed=true;   // if it's complete, don't immediately re-auto-archive
   await saveSite();
   renderStationTabs();
   renderArchivedSites();
-  showToast(`${getSiteDef(k)?.name||'Site'} reopened. It will archive again after work becomes incomplete and is completed again.`,'success',5000);
+  renderActivitiesPage();
+  showToast(`${getSiteDef(k)?.name||'Site'} unarchived and reopened.`,'success',5000);
 }
 
 async function renderProjects() {
