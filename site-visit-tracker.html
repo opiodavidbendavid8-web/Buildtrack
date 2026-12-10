@@ -2670,7 +2670,12 @@ function goPage(page, el){
 // ════════════════════════════════════════
 function renderStationTabs(){
   const wrap = document.getElementById('station-tabs');
-  const siteRows=allSiteKeys().map(k=>({k,data:getSiteData(k)}));
+  let siteRows=allSiteKeys().map(k=>({k,data:getSiteData(k)}));
+  // Foremen assigned to one site only see that site's tab; other roles (who can
+  // access every site) see the full row.
+  if(currentUser?.role==='foreman' && currentUser.site && currentUser.site!=='all'){
+    siteRows=siteRows.filter(row=>row.k===currentUser.site);
+  }
   const archivedCount=siteRows.filter(row=>row.data.archived).length;
   const activeTabs=siteRows.filter(row=>!row.data.archived).map(({k,data:d})=>{
     const def = getSiteDef(k);
