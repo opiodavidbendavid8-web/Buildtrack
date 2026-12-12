@@ -615,6 +615,7 @@ button:focus-visible,.btn:focus-visible,.nav-tab:focus-visible,.station-tab:focu
   <button type="button" class="nav-tab active" aria-current="page" onclick="goPage('activities',this)"><span class="ico" data-ico="clipboard"></span> Activities</button>
   <button type="button" class="nav-tab" onclick="goPage('daily',this)"><span class="ico" data-ico="calendar"></span> Daily Log</button>
   <button type="button" class="nav-tab" onclick="goPage('expenses',this)"><span class="ico" data-ico="wallet"></span> Expenses</button>
+  <button type="button" class="nav-tab" onclick="goPage('cashbook',this)"><span class="ico" data-ico="book"></span> Cash Book</button>
   <button type="button" class="nav-tab" onclick="goPage('materials',this)"><span class="ico" data-ico="package"></span> Materials</button>
   <button type="button" class="nav-tab" onclick="goPage('equipment',this)"><span class="ico" data-ico="tool"></span> Equipment</button>
   <button type="button" class="nav-tab" onclick="goPage('labour',this)"><span class="ico" data-ico="users"></span> Labour</button>
@@ -709,6 +710,17 @@ button:focus-visible,.btn:focus-visible,.nav-tab:focus-visible,.station-tab:focu
       </div>
     </div>
     <div id="expense-list"></div>
+  </div>
+
+  <div class="page" id="page-cashbook">
+    <div class="sec-hd">
+      <h2>Cash Book</h2>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <span id="cashbook-balance" class="badge b-green" style="font-size:11px;padding:5px 12px;"></span>
+        <button class="btn btn-amber btn-sm" id="btn-new-cash" onclick="openAddCashEntry()">+ Add Entry</button>
+      </div>
+    </div>
+    <div id="cashbook-list"></div>
   </div>
 
   <!-- MATERIALS -->
@@ -1095,6 +1107,42 @@ Forecourt Pothole Repairs</pre>
   </div>
 </div>
 
+<!-- ══ MODAL: Cash Book entry ══ -->
+<div class="overlay" id="modal-cash">
+  <div class="modal" style="width:480px;">
+    <div class="modal-hd"><h3 id="cash-modal-title">Add Cash Book Entry</h3><button class="modal-close" onclick="closeModal('modal-cash')">✕</button></div>
+    <div class="modal-body">
+      <div class="fg2">
+        <div class="fg"><label>Date</label><input type="date" id="cash-date"></div>
+        <div class="fg"><label>Type</label>
+          <select id="cash-side">
+            <option value="credit">Credit — Money out (payment)</option>
+            <option value="debit">Debit — Money in (receipt)</option>
+          </select>
+        </div>
+      </div>
+      <div class="fg2">
+        <div class="fg"><label>Voucher / Ref No.</label><input type="text" id="cash-ref" placeholder="e.g. 07"></div>
+        <div class="fg"><label>Amount (UGX)</label><input type="number" id="cash-amount" placeholder="0" min="0"></div>
+      </div>
+      <div class="fg"><label>Details</label><input type="text" id="cash-details" placeholder="What the cash was for / received from"></div>
+      <div class="fg"><label>Notes</label><textarea id="cash-notes" style="min-height:50px;"></textarea></div>
+      <div class="fg">
+        <label>Photo (optional)</label>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <label class="btn btn-ghost btn-sm" for="cash-photo-input" style="cursor:pointer;"><span class="ico" data-ico="camera"></span> Take / attach photo</label>
+          <input type="file" id="cash-photo-input" accept="image/*" capture="environment" style="display:none;" onchange="handleCashPhoto(this)">
+          <div id="cash-photo-preview"></div>
+        </div>
+      </div>
+    </div>
+    <div class="modal-ft">
+      <button class="btn btn-ghost" onclick="closeModal('modal-cash')">Cancel</button>
+      <button class="btn btn-amber" onclick="saveCashEntry()">Save Entry</button>
+    </div>
+  </div>
+</div>
+
 <!-- ══ MODAL: Material ══ -->
 <div class="overlay" id="modal-material">
   <div class="modal" style="width:520px;">
@@ -1135,6 +1183,11 @@ Forecourt Pothole Repairs</pre>
     <div class="modal-body">
       <div class="fg"><label>Equipment / Tool Name</label><input type="text" id="eq-name" placeholder="e.g. Plate compactor, concrete mixer, generator"></div>
       <div class="fg2">
+        <div class="fg"><label>Group</label>
+          <select id="eq-group">
+            <option>Plant</option><option>Equipment</option><option>Tools</option>
+          </select>
+        </div>
         <div class="fg"><label>Category</label>
           <select id="eq-category">
             <option>Machine / Plant</option><option>Power Tool</option><option>Hand Tool</option>
@@ -1756,7 +1809,7 @@ function startApp() {
   if (currentUser.role==='superior'||currentUser.role==='engineer') document.getElementById('btn-word-report').style.display='';
   // Hide edit buttons for client (and restore them for everyone else,
   // in case a client signed out and a staff member signed in after).
-  const editBtns = ['btn-new-log','btn-new-expense','btn-quick-expense','btn-new-material','btn-new-equipment','btn-add-activity','btn-archive-station','btn-import-boq','btn-add-project','btn-project-info'];
+  const editBtns = ['btn-new-log','btn-new-expense','btn-quick-expense','btn-new-cash','btn-new-material','btn-new-equipment','btn-add-activity','btn-archive-station','btn-import-boq','btn-add-project','btn-project-info'];
   editBtns.forEach(id=>{const el=document.getElementById(id);if(el)el.style.display=currentUser.role==='client'?'none':'';});
   // Load correct site
   if (currentUser.site!=='all') activeSite = currentUser.site;
@@ -1885,11 +1938,11 @@ function handleExpensePhoto(input) {
   readExpenseImage(file, photo => { pendingExpensePhoto = photo; renderExpensePhotoPreview(); });
   input.value = '';
 }
-// Persist a photo to its own photos/{id} doc; returns the inline ref to store on the expense.
-async function storeExpensePhoto(photo) {
-  const pid = 'exp_'+Date.now()+'_'+Math.random().toString(36).slice(2,8);
+// Persist a photo to its own photos/{id} doc; returns the inline ref to store on the record.
+async function storeExpensePhoto(photo, type='expense') {
+  const pid = (type==='cashbook'?'cash_':'exp_')+Date.now()+'_'+Math.random().toString(36).slice(2,8);
   try {
-    await fsSet('photos', pid, {site:activeSite, type:'expense', dataUrl:photo.dataUrl, name:photo.name||'', uploadedBy:currentUser?.name||'', createdAt:new Date().toISOString()});
+    await fsSet('photos', pid, {site:activeSite, type, dataUrl:photo.dataUrl, name:photo.name||'', uploadedBy:currentUser?.name||'', createdAt:new Date().toISOString()});
     return { id: pid, thumb: photo.thumb, name: photo.name||'' };
   } catch(e) {
     return { thumb: photo.thumb, dataUrl: photo.dataUrl, name: photo.name||'' }; // offline fallback: inline
@@ -2040,6 +2093,132 @@ function renderExpenses() {
 }
 
 // ════════════════════════════════════════
+// CASH BOOK (debit = money in, credit = money out)
+// ════════════════════════════════════════
+let editCashId = null, pendingCashPhoto = null, editCashPhoto = null, cashPhotoRemoved = false;
+function handleCashPhoto(input){
+  const file = input.files && input.files[0]; if(!file){ return; }
+  readExpenseImage(file, photo => { pendingCashPhoto = photo; renderCashPhotoPreview(); });
+  input.value = '';
+}
+function currentCashPhoto(){ return pendingCashPhoto || (cashPhotoRemoved ? null : editCashPhoto); }
+function removeCashPhotoInModal(){
+  if(pendingCashPhoto){ pendingCashPhoto = null; }
+  else if(editCashPhoto){ editCashPhoto = null; cashPhotoRemoved = true; }
+  renderCashPhotoPreview();
+}
+function renderCashPhotoPreview(){
+  const el = document.getElementById('cash-photo-preview'); if(!el) return;
+  const photo = currentCashPhoto();
+  if(!photo){ el.innerHTML=''; return; }
+  const isNew = !!pendingCashPhoto;
+  const viewCall = isNew ? `viewPhoto('${jsArg(photo.dataUrl)}')` : (photo.id?`viewPhotoById('${jsArg(photo.id)}')`:`viewPhoto('${jsArg(photo.dataUrl)}')`);
+  el.innerHTML = `<div style="position:relative;display:inline-block;">
+    <img src="${escAttr(photo.thumb||photo.dataUrl)}" style="height:48px;border-radius:6px;border:1px solid var(--border);cursor:pointer;" onclick="${viewCall}" title="View photo">
+    <button type="button" onclick="removeCashPhotoInModal()" style="position:absolute;top:-6px;right:-6px;background:var(--danger);color:white;border:none;border-radius:50%;width:18px;height:18px;font-size:10px;cursor:pointer;display:flex;align-items:center;justify-content:center;">✕</button>
+  </div>`;
+}
+function openAddCashEntry(){
+  editCashId = null; pendingCashPhoto = null; editCashPhoto = null; cashPhotoRemoved = false;
+  document.getElementById('cash-modal-title').textContent = 'Add Cash Book Entry';
+  document.getElementById('cash-date').value = new Date().toISOString().slice(0,10);
+  document.getElementById('cash-side').value = 'credit';
+  ['cash-ref','cash-details','cash-notes'].forEach(id=>document.getElementById(id).value='');
+  document.getElementById('cash-amount').value='';
+  renderCashPhotoPreview();
+  openModal('modal-cash');
+}
+function openEditCashEntry(id){
+  const e = (state.cashbook||[]).find(x=>x.id===id); if(!e) return;
+  editCashId = id; pendingCashPhoto = null; cashPhotoRemoved = false; editCashPhoto = e.photo || null;
+  document.getElementById('cash-modal-title').textContent = 'Edit Cash Book Entry';
+  document.getElementById('cash-date').value = e.date || new Date().toISOString().slice(0,10);
+  document.getElementById('cash-side').value = e.side || 'credit';
+  document.getElementById('cash-ref').value = e.ref || '';
+  document.getElementById('cash-amount').value = e.amount ? e.amount : '';
+  document.getElementById('cash-details').value = e.details || '';
+  document.getElementById('cash-notes').value = e.notes || '';
+  renderCashPhotoPreview();
+  openModal('modal-cash');
+}
+async function saveCashEntry(){
+  const prev = editCashId ? (state.cashbook||[]).find(x=>x.id===editCashId) : null;
+  const entry = {
+    id: editCashId || 'cash_'+Date.now(),
+    date: document.getElementById('cash-date').value,
+    side: document.getElementById('cash-side').value,
+    ref:  document.getElementById('cash-ref').value.trim(),
+    amount: parseFloat(document.getElementById('cash-amount').value)||0,
+    details: document.getElementById('cash-details').value.trim(),
+    notes: document.getElementById('cash-notes').value,
+    by: prev?.by || currentUser?.name||'',
+    createdAt: prev?.createdAt || new Date().toISOString()
+  };
+  if(!(entry.amount>0)){ showToast('Enter an amount greater than zero.','error'); return; }
+  let photoRef = prev ? (prev.photo||null) : null;
+  if(cashPhotoRemoved){ if(photoRef?.id){ try{ await fsDelete('photos', photoRef.id); }catch(e){} } photoRef=null; }
+  if(pendingCashPhoto){ if(photoRef?.id){ try{ await fsDelete('photos', photoRef.id); }catch(e){} } photoRef = await storeExpensePhoto(pendingCashPhoto,'cashbook'); }
+  entry.photo = photoRef;
+  if(!state.cashbook) state.cashbook=[];
+  if(editCashId){ const i=state.cashbook.findIndex(x=>x.id===editCashId); if(i>-1) state.cashbook[i]=entry; }
+  else state.cashbook.push(entry);
+  pendingCashPhoto=null; editCashPhoto=null; cashPhotoRemoved=false;
+  await saveSite(); closeModal('modal-cash'); renderCashbook();
+  showToast('Cash book entry saved.','success');
+}
+async function deleteCashEntry(id){
+  if(!await confirmAction('This cash book entry will be permanently removed.',{title:'Delete entry?'})) return;
+  const e=(state.cashbook||[]).find(x=>x.id===id);
+  if(e?.photo?.id){ try{ await fsDelete('photos', e.photo.id); }catch(e){} }
+  state.cashbook=(state.cashbook||[]).filter(x=>x.id!==id);
+  await saveSite(); renderCashbook();
+}
+function renderCashbook(){
+  const wrap=document.getElementById('cashbook-list'); if(!wrap) return;
+  const entries=[...(state.cashbook||[])].sort((a,b)=> (a.date||'').localeCompare(b.date||'') || (a.createdAt||'').localeCompare(b.createdAt||''));
+  let totIn=0, totOut=0;
+  entries.forEach(e=>{ const a=Number(e.amount)||0; if(e.side==='debit') totIn+=a; else totOut+=a; });
+  const bal=totIn-totOut;
+  const badge=document.getElementById('cashbook-balance');
+  if(badge){ badge.textContent=`Cash in hand: UGX ${bal.toLocaleString()}`; badge.className='badge '+(bal<0?'b-red':'b-green'); }
+  if(!entries.length){ wrap.innerHTML=`<div class="empty"><div class="empty-ico"><span class="ico" data-ico="book"></span></div><p>No cash book entries yet. Record money in (debit) and money out (credit) to track the site cash balance.</p></div>`; return; }
+  let run=0;
+  const rows=entries.map(e=>{
+    const amt=Number(e.amount)||0;
+    if(e.side==='debit') run+=amt; else run-=amt;
+    const thumb=e.photo?`<div style="margin-top:4px;"><img src="${escAttr(e.photo.thumb||e.photo.dataUrl)}" style="height:30px;border-radius:4px;border:1px solid var(--border);cursor:pointer;" onclick="${e.photo.id?`viewPhotoById('${jsArg(e.photo.id)}')`:`viewPhoto('${jsArg(e.photo.dataUrl)}')`}" title="View photo"></div>`:'';
+    return `<tr style="border-bottom:1px solid var(--border);">
+      <td style="padding:9px 12px;font-family:'Roboto Mono',monospace;font-size:11px;">${fmtDate(e.date)}</td>
+      <td style="padding:9px 12px;font-size:11px;color:var(--muted);">${esc(e.ref||'—')}</td>
+      <td style="padding:9px 12px;font-weight:700;">${e.details?esc(e.details):'<span style="color:var(--muted);font-style:italic;font-weight:400;">—</span>'}${thumb}</td>
+      <td style="padding:9px 12px;text-align:right;font-family:'Roboto Mono',monospace;color:var(--success);font-weight:700;">${e.side==='debit'?amt.toLocaleString():''}</td>
+      <td style="padding:9px 12px;text-align:right;font-family:'Roboto Mono',monospace;color:var(--danger);font-weight:700;">${e.side==='credit'?amt.toLocaleString():''}</td>
+      <td style="padding:9px 12px;text-align:right;font-family:'Roboto Mono',monospace;font-weight:700;${run<0?'color:var(--danger);':''}">${run.toLocaleString()}</td>
+      <td style="padding:9px 12px;">${canEdit()?`<div style="display:flex;gap:4px;"><button class="btn btn-ghost btn-sm" style="padding:4px 9px;" onclick="openEditCashEntry('${jsArg(e.id)}')" title="Edit"><span class="ico" data-ico="pencil"></span></button><button class="btn btn-ghost btn-sm" style="padding:4px 9px;" onclick="deleteCashEntry('${jsArg(e.id)}')"><span class="ico" data-ico="trash"></span></button></div>`:''}</td>
+    </tr>`;
+  }).join('');
+  wrap.innerHTML=`<div class="expense-table-wrap"><table style="width:100%;border-collapse:collapse;font-size:13px;">
+    <thead><tr style="background:var(--ink);color:#e5e7eb;">
+      <th style="padding:8px 12px;text-align:left;font-size:10px;letter-spacing:1px;text-transform:uppercase;">Date</th>
+      <th style="padding:8px 12px;text-align:left;font-size:10px;letter-spacing:1px;text-transform:uppercase;">Ref</th>
+      <th style="padding:8px 12px;text-align:left;font-size:10px;letter-spacing:1px;text-transform:uppercase;">Details</th>
+      <th style="padding:8px 12px;text-align:right;font-size:10px;letter-spacing:1px;text-transform:uppercase;">Debit (In)</th>
+      <th style="padding:8px 12px;text-align:right;font-size:10px;letter-spacing:1px;text-transform:uppercase;">Credit (Out)</th>
+      <th style="padding:8px 12px;text-align:right;font-size:10px;letter-spacing:1px;text-transform:uppercase;">Balance</th>
+      <th style="padding:8px 12px;"></th>
+    </tr></thead>
+    <tbody>${rows}</tbody>
+    <tfoot><tr style="border-top:2px solid var(--ink);font-weight:800;">
+      <td style="padding:10px 12px;" colspan="3">Totals</td>
+      <td style="padding:10px 12px;text-align:right;font-family:'Roboto Mono',monospace;color:var(--success);">${totIn.toLocaleString()}</td>
+      <td style="padding:10px 12px;text-align:right;font-family:'Roboto Mono',monospace;color:var(--danger);">${totOut.toLocaleString()}</td>
+      <td style="padding:10px 12px;text-align:right;font-family:'Roboto Mono',monospace;${bal<0?'color:var(--danger);':''}">${bal.toLocaleString()}</td>
+      <td></td>
+    </tr></tfoot>
+  </table></div>`;
+}
+
+// ════════════════════════════════════════
 // MATERIALS & SERVICES
 // ════════════════════════════════════════
 let editMatId = null;
@@ -2151,6 +2330,7 @@ function openAddEquipment(){
   document.getElementById('eq-modal-title').textContent='Add Equipment / Tool';
   document.getElementById('eq-save-btn').textContent='Add Equipment';
   ['eq-name','eq-assigned','eq-lastservice','eq-asset','eq-notes'].forEach(id=>document.getElementById(id).value='');
+  document.getElementById('eq-group').value='Plant';
   document.getElementById('eq-category').selectedIndex=0;
   document.getElementById('eq-status').value='available';
   document.getElementById('eq-condition').selectedIndex=0;
@@ -2163,6 +2343,7 @@ function openEditEquipment(id){
   document.getElementById('eq-modal-title').textContent='Edit Equipment / Tool';
   document.getElementById('eq-save-btn').textContent='Save Changes';
   document.getElementById('eq-name').value=e.name||'';
+  document.getElementById('eq-group').value=eqGroupOf(e);
   document.getElementById('eq-category').value=e.category||'Machine / Plant';
   document.getElementById('eq-status').value=e.status||'available';
   document.getElementById('eq-condition').value=e.condition||'Good';
@@ -2177,6 +2358,7 @@ async function saveEquipment(){
   const eq={
     id:editEquipmentId||'eq_'+Date.now(),
     name:document.getElementById('eq-name').value.trim(),
+    group:document.getElementById('eq-group').value,
     category:document.getElementById('eq-category').value,
     status:document.getElementById('eq-status').value,
     condition:document.getElementById('eq-condition').value,
@@ -2205,32 +2387,54 @@ async function deleteEquipment(id){
   await saveSite(); renderEquipment();
 }
 
+// Resolve an item's register group (Plant / Equipment / Tools), inferring from
+// its category for older records that have no explicit group.
+function eqGroupOf(e){
+  const g=e&&e.group;
+  if(g==='Plant'||g==='Equipment'||g==='Tools') return g;
+  const c=(e&&e.category)||'';
+  if(c==='Machine / Plant'||c==='Vehicle') return 'Plant';
+  if(c==='Power Tool'||c==='Hand Tool') return 'Tools';
+  return 'Equipment';
+}
 function renderEquipment(){
   const wrap=document.getElementById('equipment-list'); if(!wrap)return;
+  const eqs=state.equipment||[];
+  if(!eqs.length){wrap.innerHTML=`<div class="empty"><div class="empty-ico"><span class="ico" data-ico="tool"></span></div><p>No plant, equipment or tools registered yet.</p></div>`;return;}
   const counts={available:0,inuse:0,repair:0,broken:0,offsite:0};
-  (state.equipment||[]).forEach(e=>{counts[e.status]=(counts[e.status]||0)+1;});
-  if(!state.equipment.length){wrap.innerHTML=`<div class="empty"><div class="empty-ico"><span class="ico" data-ico="tool"></span></div><p>No equipment or tools registered yet.</p></div>`;return;}
-  wrap.innerHTML=`<div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
+  eqs.forEach(e=>{counts[e.status]=(counts[e.status]||0)+1;});
+  const onSite=e=>e.status==='available'||e.status==='inuse';
+  const statusRow=`<div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;">
     ${Object.keys(counts).map(s=>`<span class="badge ${equipmentBadge(s)}" style="padding:5px 12px;font-size:11px;">${equipmentStatusLabel(s)}: ${counts[s]}</span>`).join('')}
-  </div>
-  <div class="table-wrap"><table class="t">
-    <thead><tr><th>Equipment / Tool</th><th>Category</th><th>Condition</th><th>Assigned To</th><th>Last Service</th><th>Status</th><th></th></tr></thead>
-    <tbody>${state.equipment.map(eq=>`<tr>
-      <td><strong>${esc(eq.name)}</strong>${eq.asset?`<div style="font-size:10px;color:var(--muted);">Asset: ${esc(eq.asset)}</div>`:''}${eq.notes?`<div style="font-size:10px;color:var(--muted);">${esc(eq.notes.slice(0,70))}${eq.notes.length>70?'…':''}</div>`:''}</td>
-      <td><span class="badge b-blue">${esc(eq.category)}</span></td>
-      <td>${esc(eq.condition||'—')}</td>
-      <td>${esc(eq.assigned||'—')}</td>
-      <td>${fmtDate(eq.lastService)}</td>
-      <td>${canEdit()?`<select onchange="updateEquipmentStatus('${jsArg(eq.id)}',this.value)" style="font-size:11px;padding:4px 8px;border:1.5px solid var(--border);border-radius:5px;font-family:inherit;">
+  </div>`;
+  const groupIco={Plant:'gear',Equipment:'box',Tools:'tool'};
+  const statusCell=eq=>canEdit()?`<select onchange="updateEquipmentStatus('${jsArg(eq.id)}',this.value)" style="font-size:11px;padding:4px 8px;border:1.5px solid var(--border);border-radius:5px;font-family:inherit;">
         <option value="available"${eq.status==='available'?' selected':''}>Available</option>
         <option value="inuse"${eq.status==='inuse'?' selected':''}>In Use</option>
         <option value="repair"${eq.status==='repair'?' selected':''}>Under Repair</option>
         <option value="broken"${eq.status==='broken'?' selected':''}>Broken</option>
         <option value="offsite"${eq.status==='offsite'?' selected':''}>Off-site</option>
-      </select>`:`<span class="badge ${equipmentBadge(eq.status)}">${equipmentStatusLabel(eq.status)}</span>`}</td>
-      <td>${canEdit()?`<button class="btn btn-ghost btn-sm" onclick="openEditEquipment('${jsArg(eq.id)}')"><span class="ico" data-ico="pencil"></span></button> <button class="btn btn-danger btn-sm" onclick="deleteEquipment('${jsArg(eq.id)}')">✕</button>`:''}</td>
-    </tr>`).join('')}</tbody>
-  </table></div>`;
+      </select>`:`<span class="badge ${equipmentBadge(eq.status)}">${equipmentStatusLabel(eq.status)}</span>`;
+  const sections=['Plant','Equipment','Tools'].map(g=>{
+    const items=eqs.filter(e=>eqGroupOf(e)===g);
+    if(!items.length) return '';
+    const present=items.filter(onSite).length;
+    return `<div style="margin-bottom:20px;">
+      <div class="sec-hd" style="margin-bottom:8px;"><h3 style="font-family:'Syne',sans-serif;font-size:14px;margin:0;display:flex;align-items:center;gap:8px;"><span class="ico" data-ico="${groupIco[g]}"></span> ${g} <span class="badge b-gray" style="font-size:9px;">${present}/${items.length} on site</span></h3></div>
+      <div class="table-wrap"><table class="t">
+        <thead><tr><th style="width:60px;text-align:center;">On&nbsp;site</th><th>${g==='Tools'?'Tool':'Item'}</th><th>Category</th><th>Condition</th><th>Assigned To</th><th>Status</th><th></th></tr></thead>
+        <tbody>${items.map(eq=>`<tr>
+          <td style="text-align:center;font-size:15px;">${onSite(eq)?'<span style="color:var(--success);" title="On site">✓</span>':'<span style="color:var(--muted);" title="Not on site">✗</span>'}</td>
+          <td><strong>${esc(eq.name)}</strong>${eq.asset?`<div style="font-size:10px;color:var(--muted);">Asset: ${esc(eq.asset)}</div>`:''}${eq.notes?`<div style="font-size:10px;color:var(--muted);">${esc(eq.notes.slice(0,70))}${eq.notes.length>70?'…':''}</div>`:''}</td>
+          <td><span class="badge b-blue">${esc(eq.category)}</span></td>
+          <td>${esc(eq.condition||'—')}</td>
+          <td>${esc(eq.assigned||'—')}</td>
+          <td>${statusCell(eq)}</td>
+          <td>${canEdit()?`<button class="btn btn-ghost btn-sm" onclick="openEditEquipment('${jsArg(eq.id)}')"><span class="ico" data-ico="pencil"></span></button> <button class="btn btn-danger btn-sm" onclick="deleteEquipment('${jsArg(eq.id)}')">✕</button>`:''}</td>
+        </tr>`).join('')}</tbody>
+      </table></div></div>`;
+  }).join('');
+  wrap.innerHTML=statusRow+sections;
 }
 
 // ════════════════════════════════════════
@@ -2491,6 +2695,20 @@ async function generateWordReport() {
       children.push(new Paragraph({children:[],spacing:{after:200}}));
     }
 
+    // Cash Book
+    if((state.cashbook||[]).length){
+      const cb=[...state.cashbook].sort((a,b)=>(a.date||'').localeCompare(b.date||'')||(a.createdAt||'').localeCompare(b.createdAt||''));
+      let tIn=0,tOut=0,run=0;
+      cb.forEach(e=>{const a=Number(e.amount)||0; if(e.side==='debit')tIn+=a; else tOut+=a;});
+      children.push(hdr('CASH BOOK'));
+      children.push(par('Total In (Debit): UGX '+tIn.toLocaleString()+'   |   Total Out (Credit): UGX '+tOut.toLocaleString()+'   |   Balance: UGX '+(tIn-tOut).toLocaleString()));
+      children.push(new Table({width:{size:9000,type:WidthType.DXA},columnWidths:[1300,900,2900,1300,1300,1300],rows:[
+        new TableRow({children:[cell('Date',true),cell('Ref',true),cell('Details',true),cell('Debit (In)',true),cell('Credit (Out)',true),cell('Balance',true)]}),
+        ...cb.map(e=>{const a=Number(e.amount)||0; if(e.side==='debit')run+=a; else run-=a; return new TableRow({children:[cell(fmtDate(e.date)),cell(e.ref||''),cell((e.details||'')+(e.photo?'  [photo attached]':'')),cell(e.side==='debit'?a.toLocaleString():''),cell(e.side==='credit'?a.toLocaleString():''),cell(run.toLocaleString())]});})
+      ]}));
+      children.push(new Paragraph({children:[],spacing:{after:200}}));
+    }
+
     // Materials
     if(state.materials.length){
       children.push(hdr('MATERIALS & SERVICES SUPPLY LIST'));
@@ -2581,7 +2799,7 @@ let activeSite = localStorage.getItem('bt_active') || 'ndeeba';
 let activeFilter = 'all';
 let editActId = null;
 let editLogId = null;
-let state = { project: null, works: [], logs: [], labour: [], instructions: [], expenses: [], materials: [], equipment: [], archived:false, archivedAt:'', archiveSuppressed:false, manualArchive:false };
+let state = { project: null, works: [], logs: [], labour: [], instructions: [], expenses: [], cashbook: [], materials: [], equipment: [], archived:false, archivedAt:'', archiveSuppressed:false, manualArchive:false };
 
 function isSiteComplete(works=[]) {
   return works.length>0 && works.every(w=>w.status==='done'||Number(w.pct)===100);
@@ -2675,6 +2893,7 @@ async function saveSite() {
     labour:       state.labour       || [],
     instructions: state.instructions || [],
     expenses:     state.expenses     || [],
+    cashbook:     state.cashbook     || [],
     materials:    state.materials    || [],
     equipment:    state.equipment    || [],
     archived:     !!state.archived,
@@ -2713,6 +2932,7 @@ async function loadSite(k) {
       state.labour       = data.labour       || [];
       state.instructions = data.instructions || [];
       state.expenses     = data.expenses     || [];
+      state.cashbook     = data.cashbook     || [];
       state.materials    = data.materials    || [];
       state.equipment    = data.equipment    || [];
       state.archived     = !!data.archived;
@@ -2730,7 +2950,7 @@ async function loadSite(k) {
       state.project = def.project; state.works = def.works;
       state.logs = def.logs; state.labour = def.labour;
       state.instructions = def.instructions;
-      state.expenses = []; state.materials = []; state.equipment = [];
+      state.expenses = []; state.cashbook = []; state.materials = []; state.equipment = [];
       state.archived=false; state.archivedAt=''; state.archiveSuppressed=false; state.manualArchive=false;
       await saveSite();
     }
@@ -2741,7 +2961,7 @@ async function loadSite(k) {
     state.project = def.project; state.works = def.works;
     state.logs = def.logs; state.labour = def.labour;
     state.instructions = def.instructions;
-    state.expenses = def.expenses||[]; state.materials = def.materials||[]; state.equipment = def.equipment||[];
+    state.expenses = def.expenses||[]; state.cashbook = def.cashbook||[]; state.materials = def.materials||[]; state.equipment = def.equipment||[];
     state.archived=!!def.archived; state.archivedAt=def.archivedAt||''; state.archiveSuppressed=!!def.archiveSuppressed; state.manualArchive=!!def.manualArchive;
     setSyncStatus('error');
   }
@@ -2854,6 +3074,7 @@ function goPage(page, el){
   if(page==='activities') renderActivitiesPage();
   if(page==='daily') renderDaily();
   if(page==='expenses') renderExpenses();
+  if(page==='cashbook') renderCashbook();
   if(page==='materials') renderMaterials();
   if(page==='equipment') renderEquipment();
   if(page==='labour') renderLabour();
