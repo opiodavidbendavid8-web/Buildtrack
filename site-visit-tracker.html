@@ -1076,6 +1076,15 @@ Forecourt Pothole Repairs</pre>
       <div class="fg"><label>Paid To / Supplier</label><input type="text" id="ex-supplier" placeholder="Name of person or company paid"></div>
       <div class="fg"><label>Receipt / Reference No.</label><input type="text" id="ex-receipt" placeholder="Receipt number (optional)"></div>
       <div class="fg"><label>Notes</label><textarea id="ex-notes" style="min-height:55px;"></textarea></div>
+      <div class="fg">
+        <label>Receipt / Expenditure Photo</label>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <label class="btn btn-ghost btn-sm" for="ex-photo-input" style="cursor:pointer;"><span class="ico" data-ico="camera"></span> Take / attach photo</label>
+          <input type="file" id="ex-photo-input" accept="image/*" capture="environment" style="display:none;" onchange="handleExpensePhoto(this)">
+          <div id="ex-photo-preview"></div>
+        </div>
+        <p style="font-size:11px;color:var(--muted);margin-top:4px;">Snap the written record or receipt — it's attached to this expense and shown in reports.</p>
+      </div>
     </div>
     <div class="modal-ft">
       <button class="btn btn-ghost" onclick="closeModal('modal-expense')">Cancel</button>
@@ -1845,11 +1854,46 @@ function renderLogPhotos(photos) {
 // ════════════════════════════════════════
 let editExpenseId = null;
 
+let pendingExpensePhoto = null;   // {dataUrl, thumb, name} before save
+// Capture / attach a photo of the written expenditure or receipt.
+function handleExpensePhoto(input) {
+  const file = input.files && input.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    const img = new Image();
+    img.onload = () => {
+      const shrink = (maxW, q) => {
+        const canvas = document.createElement('canvas');
+        const scale = Math.min(1, maxW / img.width);
+        canvas.width = img.width * scale; canvas.height = img.height * scale;
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        return canvas.toDataURL('image/jpeg', q);
+      };
+      pendingExpensePhoto = { dataUrl: shrink(900, 0.7), thumb: shrink(160, 0.55), name: file.name };
+      renderExpensePhotoPreview();
+    };
+    img.src = e.target.result;
+  };
+  reader.readAsDataURL(file);
+  input.value = '';
+}
+function renderExpensePhotoPreview() {
+  const el = document.getElementById('ex-photo-preview');
+  if (!el) return;
+  if (!pendingExpensePhoto) { el.innerHTML = ''; return; }
+  el.innerHTML = `<div style="position:relative;display:inline-block;">
+    <img src="${escAttr(pendingExpensePhoto.thumb)}" style="height:48px;border-radius:6px;border:1px solid var(--border);cursor:pointer;" onclick="viewPhoto('${jsArg(pendingExpensePhoto.dataUrl)}')" title="View photo">
+    <button type="button" onclick="pendingExpensePhoto=null;renderExpensePhotoPreview();" style="position:absolute;top:-6px;right:-6px;background:var(--danger);color:white;border:none;border-radius:50%;width:18px;height:18px;font-size:10px;cursor:pointer;display:flex;align-items:center;justify-content:center;">✕</button>
+  </div>`;
+}
 function openAddExpense() {
   editExpenseId = null;
+  pendingExpensePhoto = null;
   document.getElementById('ex-date').value = new Date().toISOString().slice(0,10);
   ['ex-desc','ex-supplier','ex-receipt','ex-notes'].forEach(id=>document.getElementById(id).value='');
   document.getElementById('ex-amount').value='';
+  renderExpensePhotoPreview();
   openModal('modal-expense');
 }
 async function saveExpense() {
@@ -1866,9 +1910,22 @@ async function saveExpense() {
     approvedBy: '', status: 'pending'
   };
   if (!ex.desc) { showToast('Please enter a description.','error'); return; }
+  // Attach the receipt photo: full image to its own photos/{id} doc, tiny thumb inline.
+  if (pendingExpensePhoto) {
+    const pid = 'exp_'+Date.now()+'_'+Math.random().toString(36).slice(2,8);
+    try {
+      await fsSet('photos', pid, {site:activeSite, type:'expense', dataUrl:pendingExpensePhoto.dataUrl, name:pendingExpensePhoto.name||'', uploadedBy:currentUser?.name||'', createdAt:new Date().toISOString()});
+      ex.photo = { id: pid, thumb: pendingExpensePhoto.thumb, name: pendingExpensePhoto.name||'' };
+    } catch(e) {
+      // Offline fallback: keep the image inline on the expense.
+      ex.photo = { thumb: pendingExpensePhoto.thumb, dataUrl: pendingExpensePhoto.dataUrl, name: pendingExpensePhoto.name||'' };
+    }
+  }
   if (editExpenseId) { const i=state.expenses.findIndex(x=>x.id===editExpenseId); if(i>-1) state.expenses[i]=ex; }
   else state.expenses.unshift(ex);
+  pendingExpensePhoto = null;
   await saveSite(); closeModal('modal-expense'); renderExpenses();
+  showToast('Expense saved'+(ex.photo?' with receipt photo.':'.'),'success');
 }
 async function approveExpense(id) {
   const ex=state.expenses.find(x=>x.id===id); if(!ex)return;
@@ -1881,6 +1938,8 @@ async function rejectExpense(id) {
 }
 async function deleteExpense(id) {
   if(!await confirmAction('This expense will be permanently removed.',{title:'Delete expense?'}))return;
+  const ex=state.expenses.find(x=>x.id===id);
+  if(ex?.photo?.id){ try{ await fsDelete('photos', ex.photo.id); }catch(e){} }
   state.expenses=state.expenses.filter(x=>x.id!==id); await saveSite(); renderExpenses();
 }
 function renderExpenses() {
@@ -1905,7 +1964,7 @@ function renderExpenses() {
     </tr></thead>
     <tbody>${state.expenses.map(ex=>`<tr style="border-bottom:1px solid var(--border);">
       <td style="padding:9px 12px;font-family:'Roboto Mono',monospace;font-size:11px;">${fmtDate(ex.date)}</td>
-      <td style="padding:9px 12px;font-weight:700;">${esc(ex.desc)}${ex.receipt?`<div style="font-size:10px;color:var(--muted);">Ref: ${esc(ex.receipt)}</div>`:''}</td>
+      <td style="padding:9px 12px;font-weight:700;">${esc(ex.desc)}${ex.receipt?`<div style="font-size:10px;color:var(--muted);">Ref: ${esc(ex.receipt)}</div>`:''}${ex.photo?`<div style="margin-top:4px;"><img src="${escAttr(ex.photo.thumb||ex.photo.dataUrl)}" style="height:34px;border-radius:4px;border:1px solid var(--border);cursor:pointer;" onclick="${ex.photo.id?`viewPhotoById('${jsArg(ex.photo.id)}')`:`viewPhoto('${jsArg(ex.photo.dataUrl)}')`}" title="View receipt photo"></div>`:''}</td>
       <td style="padding:9px 12px;"><span class="badge b-blue" style="font-size:9px;">${esc(ex.cat)}</span></td>
       <td style="padding:9px 12px;font-weight:700;font-family:'Roboto Mono',monospace;">UGX ${ex.amount.toLocaleString()}</td>
       <td style="padding:9px 12px;font-size:12px;">${esc(ex.supplier||'—')}</td>
@@ -2366,7 +2425,7 @@ async function generateWordReport() {
       children.push(par('Total Submitted: UGX '+tot.toLocaleString()+'   |   Total Approved: UGX '+app.toLocaleString()));
       children.push(new Table({width:{size:9000,type:WidthType.DXA},columnWidths:[1500,3000,1500,1800,1200],rows:[
         new TableRow({children:[cell('Date',true),cell('Description',true),cell('Category',true),cell('Amount',true),cell('Status',true)]}),
-        ...state.expenses.map(ex=>new TableRow({children:[cell(fmtDate(ex.date)),cell(ex.desc),cell(ex.cat),cell('UGX '+ex.amount.toLocaleString()),cell(ex.status)]}))
+        ...state.expenses.map(ex=>new TableRow({children:[cell(fmtDate(ex.date)),cell(ex.desc+(ex.photo?'  [receipt photo attached]':'')),cell(ex.cat),cell('UGX '+ex.amount.toLocaleString()),cell(ex.status)]}))
       ]}));
       children.push(new Paragraph({children:[],spacing:{after:200}}));
     }
