@@ -695,6 +695,21 @@ button:focus-visible,.btn:focus-visible,.nav-tab:focus-visible,.station-tab:focu
         <button class="btn btn-blue btn-sm" id="btn-word-report" style="display:none;" onclick="openReportBuilder()"><span class="ico" data-ico="file"></span> Build Word Report</button>
       </div>
     </div>
+    <div id="reports-toolbar" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:16px;padding:12px 14px;background:var(--card,#fff);border:1px solid var(--border,#e5e7eb);border-radius:10px;">
+      <span style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.6px;color:var(--muted,#64748b);">Generate report</span>
+      <select id="report-period" title="Period for the site report" style="padding:6px 10px;border:1.5px solid var(--border,#e5e7eb);border-radius:6px;font-family:inherit;font-size:12px;">
+        <option value="Daily">Daily</option><option value="Weekly">Weekly</option><option value="Monthly">Monthly</option>
+      </select>
+      <button class="btn btn-blue btn-sm" onclick="genReport('site')"><span class="ico" data-ico="file"></span> Site Report</button>
+      <button class="btn btn-ghost btn-sm" onclick="genReport('financial')"><span class="ico" data-ico="wallet"></span> Financial</button>
+      <button class="btn btn-ghost btn-sm" onclick="genReport('equipment')"><span class="ico" data-ico="tool"></span> Equipment &amp; Plant</button>
+      <button class="btn btn-ghost btn-sm" onclick="genReport('schedule')"><span class="ico" data-ico="calendar"></span> Schedule &amp; Forecast</button>
+      <span style="flex:1;"></span>
+      <span style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.6px;color:var(--muted,#64748b);">Format</span>
+      <select id="report-format" title="Download format" style="padding:6px 10px;border:1.5px solid var(--border,#e5e7eb);border-radius:6px;font-family:inherit;font-size:12px;">
+        <option value="word">Word (.docx)</option><option value="pdf">PDF (.pdf)</option>
+      </select>
+    </div>
     <div id="report-content"></div>
   </div>
 
@@ -2846,6 +2861,177 @@ async function generateWordReport() {
     btn.innerHTML='<span class="ico" data-ico="file"></span> Build Word Report'; btn.disabled=false;
     if(modalBtn){modalBtn.innerHTML='<span class="ico" data-ico="file"></span> Generate Word Report';modalBtn.disabled=false;}
   }
+}
+
+// ════════════════════════════════════════
+// ADDITIONAL REPORTS (financial · equipment · schedule · periodic daily/weekly/monthly)
+// ════════════════════════════════════════
+// Reports are built as a neutral content model (sections), then rendered to
+// Word OR PDF — so each report's logic lives in one place.
+const S={ band:t=>({t:'band',text:t}), p:(t,bold,color)=>({t:'p',text:t,bold:bold,color:color}), kv:rows=>({t:'kv',rows:rows}), table:(head,rows)=>({t:'table',head:head,rows:rows}) };
+const ymd=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const reportFile=(tag,ext)=>{const def=getSiteDef(activeSite)||{name:(state.project&&state.project.name)||'Project'}; return def.name.replace(/\s+/g,'_')+'_'+tag+'_'+new Date().toISOString().slice(0,10)+'.'+ext;};
+function reportMeta(){const def=getSiteDef(activeSite)||{name:(state.project&&state.project.name)||'Project'}; return {def, today:new Date().toLocaleDateString('en-GB',{day:'2-digit',month:'long',year:'numeric'})};}
+// Render a model to a Word document and download it.
+async function genDocx(model){
+  await loadScript('https://unpkg.com/docx@8.5.0/build/index.umd.js');
+  if(!window.docx) throw new Error('The Word library could not be loaded. Check your connection.');
+  const {Document,Packer,Paragraph,TextRun,Table,TableRow,TableCell,WidthType,BorderStyle,ShadingType,AlignmentType}=window.docx;
+  const {def,today}=reportMeta();
+  const bdr={style:BorderStyle.SINGLE,size:1,color:'DDDDDD'}; const bdrs={top:bdr,bottom:bdr,left:bdr,right:bdr};
+  const cell=(txt,bold,bg,color)=>new TableCell({borders:bdrs,shading:bg?{fill:bg,type:ShadingType.CLEAR}:{},margins:{top:70,bottom:70,left:110,right:110},children:[new Paragraph({children:[new TextRun({text:String(txt==null||txt===''?'—':txt),bold:!!bold,color:color||undefined,font:'Arial',size:20})]})]});
+  const hc=t=>cell(t,true,'1E3A5F','FFFFFF');
+  const band=txt=>new Paragraph({shading:{type:ShadingType.CLEAR,fill:'1E3A5F',color:'auto'},spacing:{before:240,after:110},children:[new TextRun({text:' '+txt,bold:true,color:'FFFFFF',font:'Arial',size:22})]});
+  const par=(txt,bold,col)=>new Paragraph({spacing:{after:60},children:[new TextRun({text:String(txt==null?'':txt),bold:!!bold,color:col||undefined,font:'Arial',size:20})]});
+  const ctr=(txt,o)=>{o=o||{};return new Paragraph({alignment:AlignmentType.CENTER,spacing:{after:o.after!=null?o.after:60},shading:o.fill?{type:ShadingType.CLEAR,fill:o.fill,color:'auto'}:undefined,children:[new TextRun({text:String(txt||''),bold:!!o.bold,color:o.color||undefined,font:'Arial',size:o.size||20})]});};
+  const nodes=[
+    ctr(REPORT_COMPANY_NAME,{bold:true,size:36,color:'F59E0B',after:40}),
+    ctr(model.subject.toUpperCase(),{bold:true,size:24,color:'FFFFFF',fill:'1E3A5F',after:120}),
+    ctr('Site: '+def.name+'     |     Generated: '+today,{after:200})
+  ];
+  model.sections.forEach(sec=>{
+    if(sec.t==='band') nodes.push(band(sec.text));
+    else if(sec.t==='p') nodes.push(par(sec.text,sec.bold,sec.color));
+    else if(sec.t==='kv') nodes.push(new Table({width:{size:9000,type:WidthType.DXA},columnWidths:[3000,6000],rows:sec.rows.map(r=>new TableRow({children:[cell(r[0],true,'F3F4F6'),cell(r[1])]}))}));
+    else if(sec.t==='table') nodes.push(new Table({width:{size:9000,type:WidthType.DXA},rows:[new TableRow({children:sec.head.map(hh=>hc(hh))}),...sec.rows.map(r=>new TableRow({children:r.map(c=>cell(c))}))]}));
+    nodes.push(new Paragraph({children:[],spacing:{after:80}}));
+  });
+  const doc=new Document({styles:{default:{document:{run:{font:'Arial',size:22}}}},sections:[{properties:{page:{size:{width:11906,height:16838},margin:{top:1000,right:1000,bottom:1000,left:1000}}},children:nodes}]});
+  const blob=await Packer.toBlob(doc);
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a'); a.href=url; a.download=reportFile(model.tag,'docx'); a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+// Render the same model to a PDF and download it.
+async function genPdf(model){
+  await loadScript('https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.2/html2pdf.bundle.min.js');
+  if(!window.html2pdf) throw new Error('The PDF library could not be loaded. Check your connection.');
+  const {def,today}=reportMeta();
+  const e=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const sec=s=>{
+    if(s.t==='band') return `<div style="background:#1E3A5F;color:#fff;font-weight:700;padding:7px 12px;border-radius:4px;margin:16px 0 10px;font-size:13px;letter-spacing:.5px;">${e(s.text)}</div>`;
+    if(s.t==='p') return `<p style="margin:4px 0;font-size:12px;${s.bold?'font-weight:700;':''}${s.color?'color:#'+s.color+';':''}">${e(s.text)}</p>`;
+    if(s.t==='kv') return `<table style="width:100%;border-collapse:collapse;font-size:12px;margin:4px 0;">${s.rows.map(r=>`<tr><td style="border:1px solid #ddd;background:#f3f4f6;font-weight:700;padding:6px 10px;width:32%;">${e(r[0])}</td><td style="border:1px solid #ddd;padding:6px 10px;">${e(r[1])}</td></tr>`).join('')}</table>`;
+    if(s.t==='table') return `<table style="width:100%;border-collapse:collapse;font-size:11px;margin:4px 0;"><thead><tr>${s.head.map(h=>`<th style="background:#1E3A5F;color:#fff;border:1px solid #ddd;padding:6px 8px;text-align:left;">${e(h)}</th>`).join('')}</tr></thead><tbody>${s.rows.map(r=>`<tr>${r.map(c=>`<td style="border:1px solid #ddd;padding:5px 8px;">${e(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+    return '';
+  };
+  const html=`<div style="font-family:Arial,sans-serif;color:#0f172a;padding:20px;">
+    <div style="text-align:center;font-weight:800;font-size:20px;color:#F59E0B;">${e(REPORT_COMPANY_NAME)}</div>
+    <div style="text-align:center;background:#1E3A5F;color:#fff;font-weight:700;font-size:15px;padding:8px;border-radius:4px;margin:6px 0 4px;">${e(model.subject.toUpperCase())}</div>
+    <div style="text-align:center;font-size:12px;color:#475569;margin-bottom:8px;">Site: ${e(def.name)} &nbsp;|&nbsp; Generated: ${e(today)}</div>
+    ${model.sections.map(sec).join('')}
+  </div>`;
+  const holder=document.createElement('div'); holder.style.cssText='position:fixed;left:-9999px;top:0;width:794px;background:#fff;'; holder.innerHTML=html; document.body.appendChild(holder);
+  try{
+    await window.html2pdf().set({margin:[10,10,12,10],filename:reportFile(model.tag,'pdf'),image:{type:'jpeg',quality:0.95},html2canvas:{scale:2,useCORS:true},jsPDF:{unit:'mm',format:'a4',orientation:'portrait'},pagebreak:{mode:['css','legacy','avoid-all']}}).from(holder.firstElementChild).save();
+  } finally { document.body.removeChild(holder); }
+}
+async function genReport(kind,fmt){
+  try{
+    fmt=fmt||(document.getElementById('report-format')&&document.getElementById('report-format').value)||'word';
+    let model;
+    if(kind==='financial') model=modelFinancial();
+    else if(kind==='equipment') model=modelEquipment();
+    else if(kind==='schedule') model=modelSchedule();
+    else model=modelSitePeriodic((document.getElementById('report-period')&&document.getElementById('report-period').value)||'Daily');
+    if(fmt==='pdf') await genPdf(model); else await genDocx(model);
+    showToast(model.subject+' ('+(fmt==='pdf'?'PDF':'Word')+') generated.','success');
+  }catch(err){ console.error(err); showToast('Report failed: '+(err.message||err),'error'); }
+}
+// Forecast metrics (shared with the Schedule card's maths).
+function computeScheduleForecast(){
+  const p=state.project||{}; const works=state.works||[]; const MS=86400000;
+  const parse=s=>s?new Date(s+'T00:00:00'):null; const today=new Date(); today.setHours(0,0,0,0);
+  const pct=avgPct(works);
+  const done=works.filter(w=>w.status==='done'||Number(w.pct)===100).length;
+  const actStarts=works.map(w=>parse(w.startdate)).filter(Boolean).sort((a,b)=>a-b);
+  const start=parse(p.start)||actStarts[0]||null; const target=parse(p.end);
+  const r={hasData:works.length>0,hasStart:!!start,pct,done,total:works.length,start,target,elapsed:0,plannedDur:null,velWeek:0,daysLeft:null,forecastFinish:null,verdict:'',note:''};
+  if(!works.length||!start) return r;
+  r.elapsed=Math.max(0,Math.round((today-start)/MS));
+  r.plannedDur=target?Math.max(0,Math.round((target-start)/MS)):null;
+  if(pct>=100){ const ends=works.map(w=>parse(w.enddate)).filter(Boolean).sort((a,b)=>b-a); r.forecastFinish=ends[0]||today; r.verdict='Complete'; r.note='All activities are complete.'; return r; }
+  if(pct<=0||r.elapsed<=0){ r.verdict='No data yet'; r.note='Update activity progress to forecast a finish date.'; return r; }
+  const velPerDay=pct/r.elapsed; r.velWeek=velPerDay*7; r.daysLeft=Math.ceil((100-pct)/velPerDay);
+  r.forecastFinish=new Date(today.getTime()+r.daysLeft*MS);
+  if(target){ const v=Math.round((r.forecastFinish-target)/MS); if(v<=0){ r.verdict='On track'; r.note=v<0?`Forecast to finish ${fmtDuration(-v)} ahead of plan.`:'Forecast to finish on the planned date.'; } else { r.verdict='Behind'; r.note=`Forecast to finish ${fmtDuration(v)} after the planned completion date.`; } }
+  else { r.verdict='Forecast'; r.note='Set a planned completion date to measure on-track / behind.'; }
+  return r;
+}
+function modelFinancial(){
+  const secs=[]; const exps=state.expenses||[];
+  const tot=exps.reduce((s,e)=>s+(e.amount||0),0); const app=exps.filter(e=>e.status==='approved').reduce((s,e)=>s+(e.amount||0),0);
+  secs.push(S.band('EXPENSES SUMMARY'));
+  if(exps.length){
+    const byCat={}; exps.forEach(e=>{const c=e.cat||'Other'; byCat[c]=(byCat[c]||0)+(e.amount||0);});
+    secs.push(S.table(['Category','Total (UGX)'],[...Object.entries(byCat).map(([c,v])=>[c,v.toLocaleString()]),['TOTAL',tot.toLocaleString()]]));
+    secs.push(S.p('Total submitted: UGX '+tot.toLocaleString()+'   |   Approved: UGX '+app.toLocaleString(),true));
+    secs.push(S.band('EXPENSES DETAIL'));
+    secs.push(S.table(['Date','Description','Category','Amount','Status'],exps.map(e=>[fmtDate(e.date),e.desc,e.cat,'UGX '+(e.amount||0).toLocaleString(),e.status])));
+  } else secs.push(S.p('No expenses recorded.'));
+  const cb=[...(state.cashbook||[])].sort((a,b)=>(a.date||'').localeCompare(b.date||'')||(a.createdAt||'').localeCompare(b.createdAt||''));
+  secs.push(S.band('CASH BOOK'));
+  if(cb.length){
+    let tIn=0,tOut=0,run=0; cb.forEach(e=>{const a=Number(e.amount)||0; if(e.side==='debit')tIn+=a; else tOut+=a;});
+    secs.push(S.table(['Date','Ref','Details','Debit (In)','Credit (Out)','Balance'],cb.map(e=>{const a=Number(e.amount)||0; if(e.side==='debit')run+=a; else run-=a; return [fmtDate(e.date),e.ref||'',e.details||'',e.side==='debit'?a.toLocaleString():'',e.side==='credit'?a.toLocaleString():'',run.toLocaleString()];})));
+    secs.push(S.p('Total in: UGX '+tIn.toLocaleString()+'   |   Total out: UGX '+tOut.toLocaleString()+'   |   Cash in hand: UGX '+(tIn-tOut).toLocaleString(),true));
+  } else secs.push(S.p('No cash book entries.'));
+  return {subject:'Financial Report',tag:'Financial',sections:secs};
+}
+function modelEquipment(){
+  const secs=[]; const eqs=state.equipment||[];
+  if(!eqs.length) return {subject:'Equipment & Plant Report',tag:'Equipment',sections:[S.p('No plant, equipment or tools registered.')]};
+  ['Plant','Equipment','Tools'].forEach(g=>{
+    const items=eqs.filter(e=>eqGroupOf(e)===g); if(!items.length) return;
+    const on=items.filter(e=>e.status==='available'||e.status==='inuse').length;
+    secs.push(S.band(g.toUpperCase()+'  ('+on+'/'+items.length+' on site)'));
+    secs.push(S.table(['Item','Category','Condition','Assigned','Status','On site'],items.map(e=>[e.name,e.category,e.condition,e.assigned||'—',equipmentStatusLabel(e.status),(e.status==='available'||e.status==='inuse')?'Yes':'No'])));
+  });
+  const due=eqs.filter(e=>/(service|unsafe)/i.test(e.condition||''));
+  if(due.length){ secs.push(S.band('ATTENTION / SERVICE DUE')); due.forEach((e,i)=>secs.push(S.p((i+1)+'. '+e.name+' — '+e.condition,false,'C00000'))); }
+  return {subject:'Equipment & Plant Report',tag:'Equipment',sections:secs};
+}
+function modelSchedule(){
+  const f=computeScheduleForecast(); const secs=[S.band('PROGRESS & FORECAST')];
+  if(!f.hasData){ secs.push(S.p('Add activities to forecast the schedule.')); return {subject:'Schedule & Forecast Report',tag:'Schedule',sections:secs}; }
+  const dstr=d=>d?fmtDate(ymd(d)):'—';
+  secs.push(S.kv([['Overall progress',f.pct+'%'],['Activities completed',f.done+' of '+f.total],['Contract start',dstr(f.start)],['Planned completion',dstr(f.target)],['Planned duration',f.plannedDur!=null?fmtDuration(f.plannedDur):'—'],['Time elapsed',fmtDuration(f.elapsed)],['Current pace',f.velWeek>0?f.velWeek.toFixed(1)+'% / week':'—'],['Time remaining',f.daysLeft!=null?fmtDuration(f.daysLeft):'—'],['Likely completion',dstr(f.forecastFinish)],['Status',f.verdict]]));
+  if(f.note) secs.push(S.p(f.note,true));
+  secs.push(S.band('ACTIVITIES'));
+  secs.push(S.table(['Activity','Status','% Done'],(state.works||[]).map(w=>{const st=w.status||(Number(w.pct)===100?'done':Number(w.pct)===0?'notstarted':'inprogress'); return [w.name,statusLabel(st),(w.pct||0)+'%'];})));
+  return {subject:'Schedule & Forecast Report',tag:'Schedule',sections:secs};
+}
+function modelSitePeriodic(period){
+  period=period||'Daily';
+  const MS=86400000; const end=new Date(); end.setHours(0,0,0,0);
+  const spanDays=period==='Daily'?1:period==='Weekly'?7:30;
+  const startRange=new Date(end.getTime()-(spanDays-1)*MS); const endBound=end.getTime()+MS-1;
+  const inRange=d=>{ if(!d) return false; const t=new Date(d+'T00:00:00').getTime(); return t>=startRange.getTime()&&t<=endBound; };
+  const logs=(state.logs||[]).filter(l=>inRange(l.date)).sort((a,b)=>(a.date||'').localeCompare(b.date||''));
+  const exps=(state.expenses||[]).filter(e=>inRange(e.date)); const cash=(state.cashbook||[]).filter(e=>inRange(e.date));
+  const rangeLabel=period==='Daily'?fmtDate(ymd(end)):fmtDate(ymd(startRange))+' – '+fmtDate(ymd(end));
+  const latest=logs[logs.length-1]||null; const p=state.project||{}; const def=getSiteDef(activeSite)||{name:'—'};
+  const secs=[];
+  secs.push(S.band('REPORT DETAILS'));
+  secs.push(S.kv([['Project',p.name||def.name],['Period',period+'  ('+rangeLabel+')'],['Supervisor',(latest&&latest.supervisor)||p.foreman||'—'],['Overall progress',avgPct(state.works)+'%'],['Log entries in period',String(logs.length)]]));
+  if(latest&&latest.weather){ secs.push(S.band('WEATHER')); secs.push(S.p(period==='Daily'?latest.weather:logs.map(l=>fmtDate(l.date)+': '+(l.weather||'—')).join('   |   '))); }
+  secs.push(S.band('WORK DONE IN PERIOD'));
+  if(logs.some(l=>l.workdone)) logs.forEach(l=>{ if(l.workdone) secs.push(S.p(fmtDate(l.date)+': '+l.workdone)); });
+  else secs.push(S.p('No daily log work entries in this period.'));
+  secs.push(S.band('ACTIVITIES STATUS'));
+  secs.push(S.table(['Activity','Status','% Done'],(state.works||[]).map(w=>{const st=w.status||(Number(w.pct)===100?'done':Number(w.pct)===0?'notstarted':'inprogress'); return [w.name,statusLabel(st),(w.pct||0)+'%'];})));
+  if(latest&&latest.labour&&latest.labour.length){ secs.push(S.band('LABOUR ON SITE')); secs.push(S.table(['Role','Number'],latest.labour.map(r=>[r.role||r.trade||'—',String(r.count||0)]))); }
+  const onSite=(state.equipment||[]).filter(e=>e.status==='available'||e.status==='inuse');
+  if(onSite.length){ secs.push(S.band('PLANT & EQUIPMENT ON SITE')); secs.push(S.table(['Item','Group','Status'],onSite.map(e=>[e.name,eqGroupOf(e),equipmentStatusLabel(e.status)]))); }
+  if(exps.length||cash.length){
+    secs.push(S.band('FINANCES IN PERIOD'));
+    const exT=exps.reduce((s,e)=>s+(e.amount||0),0); let cIn=0,cOut=0; cash.forEach(e=>{const a=Number(e.amount)||0; if(e.side==='debit')cIn+=a; else cOut+=a;});
+    secs.push(S.p('Expenses recorded: UGX '+exT.toLocaleString()+' ('+exps.length+' entries)'));
+    if(cash.length) secs.push(S.p('Cash in: UGX '+cIn.toLocaleString()+'   |   Cash out: UGX '+cOut.toLocaleString()+'   |   Net: UGX '+(cIn-cOut).toLocaleString()));
+  }
+  const probs=logs.filter(l=>l.problems); if(probs.length){ secs.push(S.band('PROBLEMS / OBSERVATIONS')); probs.forEach(l=>secs.push(S.p(fmtDate(l.date)+': '+l.problems,false,'C00000'))); }
+  if(latest&&latest.tomorrow){ secs.push(S.band('PLANNED NEXT')); secs.push(S.p(latest.tomorrow)); }
+  return {subject:period+' Site Progress Report',tag:period+'_Site_Report',sections:secs};
 }
 
 // ════════════════════════════════════════
