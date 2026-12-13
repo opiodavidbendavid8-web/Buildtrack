@@ -252,7 +252,7 @@ body{font-family:'Nunito Sans',system-ui,sans-serif;background:var(--bg);color:v
 .rep-co{font-family:'Syne',sans-serif;font-size:20px;font-weight:800;}
 .rep-co span{color:var(--accent);}
 .rep-meta{font-size:11px;color:var(--muted);line-height:1.9;}
-.rep-h3{font-family:'Syne',sans-serif;font-size:12px;font-weight:800;color:var(--accent2);margin:16px 0 8px;padding-bottom:5px;border-bottom:1px solid var(--border);text-transform:uppercase;letter-spacing:1px;}
+.rep-h3{font-family:'Syne',sans-serif;font-size:12px;font-weight:800;color:#fff;background:#1E3A5F;margin:18px 0 10px;padding:7px 12px;border-radius:5px;text-transform:uppercase;letter-spacing:1px;}
 .rep-grid{display:grid;grid-template-columns:1fr 1fr;gap:3px 20px;font-size:12px;margin-bottom:8px;}
 .rep-grid strong{color:var(--muted);font-weight:600;margin-right:4px;}
 .prog-wrap{margin:6px 0;}
@@ -339,7 +339,7 @@ button:focus-visible,.btn:focus-visible,.nav-tab:focus-visible,.station-tab:focu
 .report-wrap{max-width:900px;border-color:#d8e0ea;box-shadow:0 1px 2px rgba(15,23,42,.04),0 12px 32px rgba(15,23,42,.06);}
 .rep-head{border-bottom-color:var(--ink);}
 .rep-co{font-size:22px;}
-.rep-h3{color:var(--ink);border-bottom-color:#cbd5e1;background:#f8fafc;padding:7px 10px;border-radius:6px;margin-top:18px;}
+.rep-h3{color:#fff;background:#1E3A5F;border:none;padding:7px 12px;border-radius:5px;margin-top:18px;}
 .prog-wrap{padding:8px 0;border-bottom:1px solid #eef2f7;}
 .prog-wrap:last-child{border-bottom:none;}
 
@@ -2653,15 +2653,17 @@ async function generateWordReport() {
     const bdr={style:BorderStyle.SINGLE,size:1,color:'DDDDDD'};
     const bdrs={top:bdr,bottom:bdr,left:bdr,right:bdr};
     const cell=(txt,bold=false,bg='',w=2250,color='')=>new TableCell({borders:bdrs,width:{size:w,type:WidthType.DXA},shading:bg?{fill:bg,type:ShadingType.CLEAR}:{},margins:{top:80,bottom:80,left:120,right:120},children:[new Paragraph({children:[new TextRun({text:String(txt||'—'),bold,color:color||undefined,font:'Arial',size:20})]})]});
-    const hdr=txt=>new Paragraph({heading:HeadingLevel.HEADING_2,spacing:{before:280,after:80},children:[new TextRun({text:txt,bold:true,color:'1D4ED8',font:'Arial',size:24})]});
+    const hc=(txt,w=2250)=>cell(txt,true,'1E3A5F',w,'FFFFFF'); // navy table-header cell
+    // Section band — shaded full-width header, mirroring the site report template.
+    const hdr=txt=>new Paragraph({shading:{type:ShadingType.CLEAR,fill:'1E3A5F',color:'auto'},spacing:{before:260,after:120},border:{bottom:{style:BorderStyle.SINGLE,size:4,color:'1E3A5F'}},children:[new TextRun({text:' '+txt,bold:true,color:'FFFFFF',font:'Arial',size:22})]});
     const par=(txt,bold=false,col='')=>new Paragraph({spacing:{after:60},children:[new TextRun({text:String(txt||''),bold,color:col||undefined,font:'Arial',size:20})]});
 
+    const ctr=(txt,opts={})=>new Paragraph({alignment:AlignmentType.CENTER,spacing:{after:opts.after!=null?opts.after:60},shading:opts.fill?{type:ShadingType.CLEAR,fill:opts.fill,color:'auto'}:undefined,children:[new TextRun({text:String(txt||''),bold:opts.bold||false,color:opts.color||undefined,font:'Arial',size:opts.size||20})]});
     const children=[
-      new Paragraph({heading:HeadingLevel.HEADING_1,children:[new TextRun({text:REPORT_COMPANY_NAME,bold:true,font:'Arial',size:40,color:'F59E0B'})]}),
-      par(reportDetails.subject||('Contractor\'s Site Progress Report — '+def.name),true),
-      par('Site: '+def.name+'   |   Report date: '+today),
-      par('Reporting period: '+fmtDate(reportDetails.periodStart)+' – '+fmtDate(reportDetails.periodEnd)+'   |   Overall Progress: '+avgPct(state.works)+'%'),
-      new Paragraph({children:[],spacing:{after:200}}),
+      ctr(REPORT_COMPANY_NAME,{bold:true,size:36,color:'F59E0B',after:40}),
+      ctr((reportDetails.subject||'DAILY SITE PROGRESS REPORT').toUpperCase(),{bold:true,size:26,color:'FFFFFF',fill:'1E3A5F',after:120}),
+      ctr('Site: '+def.name+'     |     Report date: '+today),
+      ctr('Reporting period: '+fmtDate(reportDetails.periodStart)+' – '+fmtDate(reportDetails.periodEnd)+'     |     Overall Progress: '+avgPct(state.works)+'%',{after:200}),
       hdr('CONTRACT DETAILS'),
       new Table({width:{size:9000,type:WidthType.DXA},columnWidths:[2500,6500],rows:[
         ['Project',p.name||def.name],['Client',p.client||def.defaultProject?.client||'—'],
@@ -2689,7 +2691,7 @@ async function generateWordReport() {
       children.push(hdr('DAILY EXPENSES'));
       children.push(par('Total Submitted: UGX '+tot.toLocaleString()+'   |   Total Approved: UGX '+app.toLocaleString()));
       children.push(new Table({width:{size:9000,type:WidthType.DXA},columnWidths:[1500,3000,1500,1800,1200],rows:[
-        new TableRow({children:[cell('Date',true),cell('Description',true),cell('Category',true),cell('Amount',true),cell('Status',true)]}),
+        new TableRow({children:[hc('Date'),hc('Description'),hc('Category'),hc('Amount'),hc('Status')]}),
         ...state.expenses.map(ex=>new TableRow({children:[cell(fmtDate(ex.date)),cell(ex.desc+(ex.photo?'  [receipt photo attached]':'')),cell(ex.cat),cell('UGX '+ex.amount.toLocaleString()),cell(ex.status)]}))
       ]}));
       children.push(new Paragraph({children:[],spacing:{after:200}}));
@@ -2703,7 +2705,7 @@ async function generateWordReport() {
       children.push(hdr('CASH BOOK'));
       children.push(par('Total In (Debit): UGX '+tIn.toLocaleString()+'   |   Total Out (Credit): UGX '+tOut.toLocaleString()+'   |   Balance: UGX '+(tIn-tOut).toLocaleString()));
       children.push(new Table({width:{size:9000,type:WidthType.DXA},columnWidths:[1300,900,2900,1300,1300,1300],rows:[
-        new TableRow({children:[cell('Date',true),cell('Ref',true),cell('Details',true),cell('Debit (In)',true),cell('Credit (Out)',true),cell('Balance',true)]}),
+        new TableRow({children:[hc('Date'),hc('Ref'),hc('Details'),hc('Debit (In)'),hc('Credit (Out)'),hc('Balance')]}),
         ...cb.map(e=>{const a=Number(e.amount)||0; if(e.side==='debit')run+=a; else run-=a; return new TableRow({children:[cell(fmtDate(e.date)),cell(e.ref||''),cell((e.details||'')+(e.photo?'  [photo attached]':'')),cell(e.side==='debit'?a.toLocaleString():''),cell(e.side==='credit'?a.toLocaleString():''),cell(run.toLocaleString())]});})
       ]}));
       children.push(new Paragraph({children:[],spacing:{after:200}}));
@@ -2713,7 +2715,7 @@ async function generateWordReport() {
     if(state.materials.length){
       children.push(hdr('MATERIALS & SERVICES SUPPLY LIST'));
       children.push(new Table({width:{size:9000,type:WidthType.DXA},columnWidths:[2800,1100,1400,1500,1200,1000],rows:[
-        new TableRow({children:[cell('Item / Service',true),cell('Type',true),cell('Qty',true),cell('Est. Cost',true),cell('Supplier',true),cell('Status',true)]}),
+        new TableRow({children:[hc('Item / Service'),hc('Type'),hc('Qty'),hc('Est. Cost'),hc('Supplier'),hc('Status')]}),
         ...state.materials.map(m=>new TableRow({children:[cell(m.name),cell(m.type),cell((m.qty||'')+(m.unit?' '+m.unit:'')),cell(m.cost?'UGX '+m.cost.toLocaleString():'—'),cell(m.supplier||'—'),cell(m.status)]}))
       ]}));
       children.push(new Paragraph({children:[],spacing:{after:200}}));
@@ -2723,7 +2725,7 @@ async function generateWordReport() {
     if(state.equipment&&state.equipment.length){
       children.push(hdr('EQUIPMENT & TOOLS REGISTER'));
       children.push(new Table({width:{size:9000,type:WidthType.DXA},columnWidths:[2600,1500,1500,1400,1200,800],rows:[
-        new TableRow({children:[cell('Equipment / Tool',true),cell('Category',true),cell('Condition',true),cell('Assigned To',true),cell('Status',true),cell('Service',true)]}),
+        new TableRow({children:[hc('Equipment / Tool'),hc('Category'),hc('Condition'),hc('Assigned To'),hc('Status'),hc('Service')]}),
         ...state.equipment.map(e=>new TableRow({children:[cell(e.name),cell(e.category),cell(e.condition),cell(e.assigned||'—'),cell(equipmentStatusLabel(e.status)),cell(fmtDate(e.lastService))]}))
       ]}));
       children.push(new Paragraph({children:[],spacing:{after:200}}));
