@@ -912,7 +912,12 @@ button:focus-visible,.btn:focus-visible,.nav-tab:focus-visible,.station-tab:focu
       <button class="modal-close" onclick="closeModal('modal-import-boq')">✕</button>
     </div>
     <div class="modal-body">
-      <p style="font-size:12px;color:var(--muted);margin-bottom:8px;">Paste your BoQ below — <strong>one activity per line</strong>. To also set a category and notes, separate them with a pipe <code>|</code> or a tab (so you can paste columns straight from Excel):</p>
+      <div style="margin-bottom:10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <label class="btn btn-blue btn-sm" for="boq-file-input" style="cursor:pointer;"><span class="ico" data-ico="file"></span> Upload BoQ file (.xlsx, .xls, .csv)</label>
+        <input type="file" id="boq-file-input" accept=".xlsx,.xls,.csv" style="display:none;" onchange="handleBoqFile(this)">
+        <span id="boq-file-status" style="font-size:11px;color:var(--muted);"></span>
+      </div>
+      <p style="font-size:12px;color:var(--muted);margin-bottom:8px;">Upload an Excel/CSV BoQ above — the app picks the description (and category) columns automatically — <strong>or paste below</strong>, one activity per line. For pasted lines, separate category and notes with a pipe <code>|</code> or a tab (so you can paste columns straight from Excel). Check the preview, then import.</p>
       <pre style="background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:8px 10px;font-size:11px;color:#475569;margin:0 0 10px;white-space:pre-wrap;">Exit Drainage Channel | External Works | 23 Lm, C25 concrete
 Canopy Cladding &amp; Painting | Superstructure
 Forecourt Pothole Repairs</pre>
@@ -3629,6 +3634,76 @@ async function saveNewActivity() {
 // ════════════════════════════════════════
 // Each non-empty line becomes an activity. Columns split on tab (Excel paste)
 // or pipe: Name | Category | Notes. Only the name is required.
+// ── Import a BoQ from an uploaded Excel/CSV file ──
+function parseCsv(text){
+  const rows=[]; let row=[], cur='', q=false;
+  for(let i=0;i<text.length;i++){ const c=text[i];
+    if(q){ if(c==='"'){ if(text[i+1]==='"'){cur+='"';i++;} else q=false; } else cur+=c; }
+    else if(c==='"') q=true;
+    else if(c===','){ row.push(cur); cur=''; }
+    else if(c==='\n'){ row.push(cur); rows.push(row); row=[]; cur=''; }
+    else if(c==='\r'){}
+    else cur+=c;
+  }
+  if(cur!==''||row.length){ row.push(cur); rows.push(row); }
+  return rows;
+}
+// Turn a sheet (array-of-arrays) into {name,cat,notes} rows by guessing columns.
+function extractBoqRows(aoa){
+  aoa=aoa.filter(r=>r&&r.some(c=>String(c==null?'':c).trim()!==''));
+  if(!aoa.length) return [];
+  // Header = first row; find description & category columns by keyword.
+  const header=aoa[0].map(c=>String(c==null?'':c).toLowerCase());
+  const findCol=re=>header.findIndex(h=>re.test(h));
+  let descCol=findCol(/desc|activit|item of work|particular|work|scope|element|bill/);
+  const catCol=findCol(/categ|section|trade|sub-?head|head/);
+  const unitCol=findCol(/\bunit\b|uom/); const qtyCol=findCol(/\bqty\b|quant/);
+  let dataStart=1;
+  if(descCol<0){ // no recognisable header — treat every row as data, pick wordiest column
+    dataStart=0;
+    const widths=[]; aoa.forEach(r=>r.forEach((c,i)=>{const t=String(c==null?'':c).trim(); if(/[a-z]{3,}/i.test(t)) widths[i]=(widths[i]||0)+t.length;}));
+    descCol=widths.reduce((best,w,i)=>w>(widths[best]||0)?i:best,0);
+  }
+  const out=[];
+  for(let i=dataStart;i<aoa.length;i++){
+    const r=aoa[i]; const name=String(r[descCol]==null?'':r[descCol]).trim();
+    if(!name||/^(total|sub-?total|grand total|carried|brought)/i.test(name)) continue;
+    if(!/[a-z]/i.test(name)) continue; // skip pure numbers / codes
+    const cat=catCol>=0?String(r[catCol]==null?'':r[catCol]).trim():'';
+    const noteBits=[]; if(qtyCol>=0&&r[qtyCol]!=null&&String(r[qtyCol]).trim())noteBits.push(String(r[qtyCol]).trim()+(unitCol>=0&&r[unitCol]?' '+String(r[unitCol]).trim():''));
+    out.push({name,cat,notes:noteBits.join(' ')});
+  }
+  return out;
+}
+async function handleBoqFile(input){
+  const file=input.files&&input.files[0]; if(!file){ return; }
+  const status=document.getElementById('boq-file-status');
+  status.textContent='Reading '+file.name+'…';
+  try{
+    let rows=[];
+    if(/\.csv$/i.test(file.name)){
+      const text=await file.text();
+      rows=extractBoqRows(parseCsv(text));
+    } else {
+      await loadScript('https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js');
+      if(!window.XLSX) throw new Error('Spreadsheet reader failed to load — check your connection.');
+      const buf=await file.arrayBuffer();
+      const wb=XLSX.read(buf,{type:'array'});
+      const ws=wb.Sheets[wb.SheetNames[0]];
+      const aoa=XLSX.utils.sheet_to_json(ws,{header:1,blankrows:false,defval:''});
+      rows=extractBoqRows(aoa);
+    }
+    if(!rows.length){ status.textContent='No activities found in that file — try pasting instead.'; input.value=''; return; }
+    // Fill the textarea (tab-separated) so the existing preview/import pipeline handles it.
+    document.getElementById('boq-text').value=rows.map(r=>[r.name,r.cat,r.notes].filter((v,i)=>i===0||v).join('\t')).join('\n');
+    updateBoqPreview();
+    status.textContent=`Loaded ${rows.length} activit${rows.length===1?'y':'ies'} from ${file.name}. Check the preview below, then import.`;
+  }catch(e){
+    console.warn('BoQ file import failed:',e);
+    status.textContent='Could not read that file. '+(e.message||'Try CSV or paste the rows.');
+  }
+  input.value='';
+}
 function parseBoqText(text){
   return String(text||'').split(/\r?\n/).reduce((rows,line)=>{
     if(!line.trim()) return rows;
@@ -3644,6 +3719,7 @@ function openImportBoq(){
   document.getElementById('boq-text').value='';
   document.getElementById('boq-replace').checked=false;
   document.getElementById('boq-cat').value='Other';
+  const st=document.getElementById('boq-file-status'); if(st) st.textContent='';
   updateBoqPreview();
   openModal('modal-import-boq');
 }
