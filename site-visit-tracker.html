@@ -700,15 +700,12 @@ button:focus-visible,.btn:focus-visible,.nav-tab:focus-visible,.station-tab:focu
       <select id="report-period" title="Period for the site report" style="padding:6px 10px;border:1.5px solid var(--border,#e5e7eb);border-radius:6px;font-family:inherit;font-size:12px;">
         <option value="Daily">Daily</option><option value="Weekly">Weekly</option><option value="Monthly">Monthly</option>
       </select>
-      <button class="btn btn-blue btn-sm" onclick="genReport('site')"><span class="ico" data-ico="file"></span> Site Report</button>
-      <button class="btn btn-ghost btn-sm" onclick="genReport('financial')"><span class="ico" data-ico="wallet"></span> Financial</button>
-      <button class="btn btn-ghost btn-sm" onclick="genReport('equipment')"><span class="ico" data-ico="tool"></span> Equipment &amp; Plant</button>
-      <button class="btn btn-ghost btn-sm" onclick="genReport('schedule')"><span class="ico" data-ico="calendar"></span> Schedule &amp; Forecast</button>
+      <button class="btn btn-blue btn-sm" onclick="previewReport('site')"><span class="ico" data-ico="file"></span> Site Report</button>
+      <button class="btn btn-ghost btn-sm" onclick="previewReport('financial')"><span class="ico" data-ico="wallet"></span> Financial</button>
+      <button class="btn btn-ghost btn-sm" onclick="previewReport('equipment')"><span class="ico" data-ico="tool"></span> Equipment &amp; Plant</button>
+      <button class="btn btn-ghost btn-sm" onclick="previewReport('schedule')"><span class="ico" data-ico="calendar"></span> Schedule &amp; Forecast</button>
       <span style="flex:1;"></span>
-      <span style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.6px;color:var(--muted,#64748b);">Format</span>
-      <select id="report-format" title="Download format" style="padding:6px 10px;border:1.5px solid var(--border,#e5e7eb);border-radius:6px;font-family:inherit;font-size:12px;">
-        <option value="word">Word (.docx)</option><option value="pdf">PDF (.pdf)</option>
-      </select>
+      <span style="font-size:11px;color:var(--muted,#64748b);">Click a report to preview, then download Word or PDF</span>
     </div>
     <div id="report-content"></div>
   </div>
@@ -3019,9 +3016,8 @@ async function genDocx(model){
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 // Render the same model to a PDF and download it.
-async function genPdf(model){
-  await loadScript('https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.2/html2pdf.bundle.min.js');
-  if(!window.html2pdf) throw new Error('The PDF library could not be loaded. Check your connection.');
+// Shared HTML for a report model — used by both the PDF export and the on-screen preview.
+function buildReportHtml(model){
   const {def,today}=reportMeta();
   const e=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
   const sec=s=>{
@@ -3031,27 +3027,50 @@ async function genPdf(model){
     if(s.t==='table') return `<table style="width:100%;border-collapse:collapse;font-size:11px;margin:4px 0;"><thead><tr>${s.head.map(h=>`<th style="background:#1E3A5F;color:#fff;border:1px solid #ddd;padding:6px 8px;text-align:left;">${e(h)}</th>`).join('')}</tr></thead><tbody>${s.rows.map(r=>`<tr>${r.map(c=>`<td style="border:1px solid #ddd;padding:5px 8px;">${e(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
     return '';
   };
-  const html=`<div style="font-family:Arial,sans-serif;color:#0f172a;padding:20px;">
+  return `<div style="font-family:Arial,sans-serif;color:#0f172a;padding:20px;">
     <div style="text-align:center;font-weight:800;font-size:20px;color:#F59E0B;">${e(REPORT_COMPANY_NAME)}</div>
     <div style="text-align:center;background:#1E3A5F;color:#fff;font-weight:700;font-size:15px;padding:8px;border-radius:4px;margin:6px 0 4px;">${e(model.subject.toUpperCase())}</div>
     <div style="text-align:center;font-size:12px;color:#475569;margin-bottom:8px;">Site: ${e(def.name)} &nbsp;|&nbsp; Generated: ${e(today)}</div>
     ${model.sections.map(sec).join('')}
   </div>`;
-  const holder=document.createElement('div'); holder.style.cssText='position:fixed;left:-9999px;top:0;width:794px;background:#fff;'; holder.innerHTML=html; document.body.appendChild(holder);
+}
+async function genPdf(model){
+  await loadScript('https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.2/html2pdf.bundle.min.js');
+  if(!window.html2pdf) throw new Error('The PDF library could not be loaded. Check your connection.');
+  const holder=document.createElement('div'); holder.style.cssText='position:fixed;left:-9999px;top:0;width:794px;background:#fff;'; holder.innerHTML=buildReportHtml(model); document.body.appendChild(holder);
   try{
     await window.html2pdf().set({margin:[10,10,12,10],filename:reportFile(model.tag,'pdf'),image:{type:'jpeg',quality:0.95},html2canvas:{scale:2,useCORS:true},jsPDF:{unit:'mm',format:'a4',orientation:'portrait'},pagebreak:{mode:['css','legacy','avoid-all']}}).from(holder.firstElementChild).save();
   } finally { document.body.removeChild(holder); }
 }
-async function genReport(kind,fmt){
+// Build the model for a report kind (reads the period selector for the site report).
+function modelFor(kind){
+  if(kind==='financial') return modelFinancial();
+  if(kind==='equipment') return modelEquipment();
+  if(kind==='schedule') return modelSchedule();
+  return modelSitePeriodic((document.getElementById('report-period')&&document.getElementById('report-period').value)||'Daily');
+}
+let currentReportKind=null;
+// Render a report inline so the user sees it before downloading.
+function previewReport(kind){
+  currentReportKind=kind;
+  const model=modelFor(kind);
+  const el=document.getElementById('report-content');
+  if(!el) return;
+  el.innerHTML=`<div class="report-preview-bar" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px;">
+      <span style="font-size:12px;font-weight:700;color:var(--muted,#64748b);">Preview — ${esc(model.subject)}</span>
+      <span style="flex:1;"></span>
+      <button class="btn btn-blue btn-sm" onclick="downloadReport('word')"><span class="ico" data-ico="file"></span> Download Word</button>
+      <button class="btn btn-ghost btn-sm" onclick="downloadReport('pdf')"><span class="ico" data-ico="file"></span> Download PDF</button>
+    </div>
+    <div class="report-paper" style="background:#fff;border:1px solid var(--border,#e5e7eb);border-radius:8px;box-shadow:0 1px 3px rgba(0,0,0,.06);max-width:820px;margin:0 auto;">${buildReportHtml(model)}</div>`;
+  hydrateIcons(el);
+}
+// Download the report currently shown in the preview (rebuilt fresh from live data).
+async function downloadReport(fmt){
   try{
-    fmt=fmt||(document.getElementById('report-format')&&document.getElementById('report-format').value)||'word';
-    let model;
-    if(kind==='financial') model=modelFinancial();
-    else if(kind==='equipment') model=modelEquipment();
-    else if(kind==='schedule') model=modelSchedule();
-    else model=modelSitePeriodic((document.getElementById('report-period')&&document.getElementById('report-period').value)||'Daily');
+    const model=modelFor(currentReportKind||'site');
     if(fmt==='pdf') await genPdf(model); else await genDocx(model);
-    showToast(model.subject+' ('+(fmt==='pdf'?'PDF':'Word')+') generated.','success');
+    showToast(model.subject+' ('+(fmt==='pdf'?'PDF':'Word')+') downloaded.','success');
   }catch(err){ console.error(err); showToast('Report failed: '+(err.message||err),'error'); }
 }
 // Forecast metrics (shared with the Schedule card's maths).
