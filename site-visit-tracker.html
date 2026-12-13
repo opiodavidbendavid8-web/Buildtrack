@@ -1148,7 +1148,10 @@ Forecourt Pothole Repairs</pre>
   <div class="modal" style="width:520px;">
     <div class="modal-hd"><h3 id="mat-modal-title">Add Material / Service</h3><button class="modal-close" onclick="closeModal('modal-material')">✕</button></div>
     <div class="modal-body">
-      <div class="fg"><label>Item / Service Description</label><input type="text" id="mat-name" placeholder="e.g. Cement OPC 50kg bags, Excavation Works..."></div>
+      <div class="fg"><label>Item / Service Description</label>
+        <select id="mat-name-select" onchange="onMatNameSelect()"></select>
+        <input type="text" id="mat-name" placeholder="Type the item or service" style="margin-top:6px;display:none;">
+      </div>
       <div class="fg2">
         <div class="fg"><label>Type</label><select id="mat-type"><option value="material">Material / Supply</option><option value="service">Service / Labour</option></select></div>
         <div class="fg"><label>Quantity</label><input type="text" id="mat-qty" placeholder="e.g. 50"></div>
@@ -1181,10 +1184,13 @@ Forecourt Pothole Repairs</pre>
   <div class="modal" style="width:540px;">
     <div class="modal-hd"><h3 id="eq-modal-title">Add Equipment / Tool</h3><button class="modal-close" onclick="closeModal('modal-equipment')">✕</button></div>
     <div class="modal-body">
-      <div class="fg"><label>Equipment / Tool Name</label><input type="text" id="eq-name" placeholder="e.g. Plate compactor, concrete mixer, generator"></div>
+      <div class="fg"><label>Equipment / Tool Name</label>
+        <select id="eq-name-select" onchange="onEqNameSelect()"></select>
+        <input type="text" id="eq-name" placeholder="Type the name" style="margin-top:6px;display:none;">
+      </div>
       <div class="fg2">
         <div class="fg"><label>Group</label>
-          <select id="eq-group">
+          <select id="eq-group" onchange="populateEqNames()">
             <option>Plant</option><option>Equipment</option><option>Tools</option>
           </select>
         </div>
@@ -2222,7 +2228,20 @@ function renderCashbook(){
 // MATERIALS & SERVICES
 // ════════════════════════════════════════
 let editMatId = null;
-
+// Common site materials to pick from (services and anything else use "Other…").
+const MATERIAL_CATALOG=['Cement (OPC 50kg)','Sand','Aggregate / Ballast','Hardcore','Murram','Steel Reinforcement (Rebar)','BRC Mesh','Binding Wire','Bricks','Concrete Blocks','Timber','Plywood / Formwork','Nails','Roofing Sheets (IT4)','Paint','Ceramic Tiles','PVC Pipes','Hoop Iron','Damp Proof Course (DPC)','Water'];
+function populateMatNames(selectName){
+  const sel=document.getElementById('mat-name-select');
+  sel.innerHTML=MATERIAL_CATALOG.map(n=>`<option>${esc(n)}</option>`).join('')+'<option value="__other__">Other… (type manually)</option>';
+  const custom = selectName!=null && !MATERIAL_CATALOG.includes(selectName);
+  if(selectName!=null) sel.value=custom?'__other__':selectName;
+  onMatNameSelect(custom?selectName:'');
+}
+function onMatNameSelect(prefill){
+  const sel=document.getElementById('mat-name-select'), txt=document.getElementById('mat-name');
+  if(sel.value==='__other__'){ txt.style.display='block'; if(prefill!=null&&prefill!=='') txt.value=prefill; }
+  else { txt.style.display='none'; }
+}
 function openAddMaterial() {
   editMatId=null;
   document.getElementById('mat-modal-title').textContent='Add Material / Service';
@@ -2231,6 +2250,7 @@ function openAddMaterial() {
   document.getElementById('mat-cost').value='';
   document.getElementById('mat-dateReq').value='';
   document.getElementById('mat-status').value='pending';
+  populateMatNames();
   openModal('modal-material');
 }
 function openEditMaterial(id) {
@@ -2239,6 +2259,7 @@ function openEditMaterial(id) {
   document.getElementById('mat-modal-title').textContent='Edit Item';
   document.getElementById('mat-save-btn').textContent='Save Changes';
   document.getElementById('mat-name').value=m.name||'';
+  populateMatNames(m.name||'');
   document.getElementById('mat-type').value=m.type||'material';
   document.getElementById('mat-qty').value=m.qty||'';
   document.getElementById('mat-unit').value=m.unit||'';
@@ -2250,9 +2271,11 @@ function openEditMaterial(id) {
   openModal('modal-material');
 }
 async function saveMaterial() {
+  const matSel=document.getElementById('mat-name-select');
+  const matName=(matSel.value==='__other__')?document.getElementById('mat-name').value:matSel.value;
   const m={
     id:editMatId||Date.now().toString(),
-    name:document.getElementById('mat-name').value,
+    name:matName,
     type:document.getElementById('mat-type').value,
     qty:document.getElementById('mat-qty').value,
     unit:document.getElementById('mat-unit').value,
@@ -2325,12 +2348,34 @@ let editEquipmentId = null;
 function equipmentStatusLabel(s){return{available:'Available',inuse:'In Use',repair:'Under Repair',broken:'Broken',offsite:'Off-site'}[s]||s;}
 function equipmentBadge(s){return{available:'b-green',inuse:'b-blue',repair:'b-amber',broken:'b-red',offsite:'b-gray'}[s]||'b-gray';}
 
+// Pick-from-list catalogue of common site plant, equipment and tools.
+const EQUIPMENT_CATALOG={
+  Plant:['Excavator','Bulldozer','Wheel Loader','Backhoe Loader','Motor Grader','Dump Truck','Tipper Truck','Roller / Compactor','Concrete Mixer','Concrete Pump','Mobile Crane','Forklift','Water Bowser','Tower Light'],
+  Equipment:['Generator','Water Pump','Welding Machine','Concrete Vibrator','Plate Compactor','Scaffolding Set','Total Station / Theodolite','Air Compressor','Bar Bending Machine','Cutting Machine'],
+  Tools:['Shovel','Spade','Wheelbarrow','Hammer','Pick Axe','Mattock','Angle Grinder','Electric Drill','Spirit Level','Trowel','Measuring Tape','Hand Saw','Rake']
+};
+// Fill the name dropdown for the chosen group; optionally pre-select a value.
+function populateEqNames(selectName){
+  const group=document.getElementById('eq-group').value;
+  const sel=document.getElementById('eq-name-select');
+  const items=EQUIPMENT_CATALOG[group]||[];
+  sel.innerHTML=items.map(n=>`<option>${esc(n)}</option>`).join('')+'<option value="__other__">Other… (type manually)</option>';
+  const custom = selectName!=null && !items.includes(selectName);
+  if(selectName!=null) sel.value=custom?'__other__':selectName;
+  onEqNameSelect(custom?selectName:'');
+}
+function onEqNameSelect(prefill){
+  const sel=document.getElementById('eq-name-select'), txt=document.getElementById('eq-name');
+  if(sel.value==='__other__'){ txt.style.display='block'; if(prefill!=null&&prefill!=='') txt.value=prefill; }
+  else { txt.style.display='none'; }
+}
 function openAddEquipment(){
   editEquipmentId=null;
   document.getElementById('eq-modal-title').textContent='Add Equipment / Tool';
   document.getElementById('eq-save-btn').textContent='Add Equipment';
   ['eq-name','eq-assigned','eq-lastservice','eq-asset','eq-notes'].forEach(id=>document.getElementById(id).value='');
   document.getElementById('eq-group').value='Plant';
+  populateEqNames();
   document.getElementById('eq-category').selectedIndex=0;
   document.getElementById('eq-status').value='available';
   document.getElementById('eq-condition').selectedIndex=0;
@@ -2344,6 +2389,7 @@ function openEditEquipment(id){
   document.getElementById('eq-save-btn').textContent='Save Changes';
   document.getElementById('eq-name').value=e.name||'';
   document.getElementById('eq-group').value=eqGroupOf(e);
+  populateEqNames(e.name||'');
   document.getElementById('eq-category').value=e.category||'Machine / Plant';
   document.getElementById('eq-status').value=e.status||'available';
   document.getElementById('eq-condition').value=e.condition||'Good';
@@ -2355,9 +2401,11 @@ function openEditEquipment(id){
 }
 
 async function saveEquipment(){
+  const eqSel=document.getElementById('eq-name-select');
+  const eqName=(eqSel.value==='__other__')?document.getElementById('eq-name').value.trim():eqSel.value;
   const eq={
     id:editEquipmentId||'eq_'+Date.now(),
-    name:document.getElementById('eq-name').value.trim(),
+    name:eqName,
     group:document.getElementById('eq-group').value,
     category:document.getElementById('eq-category').value,
     status:document.getElementById('eq-status').value,
