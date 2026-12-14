@@ -271,7 +271,7 @@ exports.readCashbookPhoto = onCall(
     let message;
     try {
       message = await client.messages.create({
-        model: "claude-opus-5-5",
+        model: "claude-sonnet-5-5",
         max_tokens: 4096,
         messages: [
           {
