@@ -1,12 +1,7 @@
 const admin = require("firebase-admin");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
-const { defineSecret } = require("firebase-functions/params");
 // Auth onCreate triggers only exist in the v1 API; v2 identity only has blocking triggers.
 const functionsV1 = require("firebase-functions/v1");
-
-// The Anthropic API key lives in a Functions secret, never in the frontend.
-// Set it with:  firebase functions:secrets:set ANTHROPIC_API_KEY
-const ANTHROPIC_API_KEY = defineSecret("ANTHROPIC_API_KEY");
 
 admin.initializeApp();
 
@@ -197,105 +192,3 @@ function suggestNextTasks(works, logs) {
 
   return tasks;
 }
-
-// ════════════════════════════════════════
-// CASH BOOK PHOTO OCR  (Claude vision → structured entries)
-// ════════════════════════════════════════
-const CASHBOOK_PROMPT = [
-  "You are reading a photograph of a handwritten construction-site cash book or petty-cash record.",
-  "Extract every transaction line you can read into a JSON array. Each element must be an object:",
-  '  { "date": "YYYY-MM-DD" or "", "side": "debit" or "credit", "ref": string, "amount": number, "details": string }',
-  "Rules:",
-  "- side = \"debit\" for money coming IN / received / cash floats / receipts.",
-  "- side = \"credit\" for money going OUT / payments / expenses / purchases.",
-  "- amount is a plain number with no currency symbol, commas or spaces (e.g. 50000, not \"UGX 50,000\").",
-  "- If a column header, total, balance or carried-forward line appears, do NOT output it as a transaction.",
-  "- If the date is unclear or missing, use an empty string for date; still include the row.",
-  "- ref is any voucher/receipt number written on the line, else an empty string.",
-  "- details is the description of what the money was for.",
-  "Respond with ONLY the JSON array — no prose, no markdown fences. If you cannot read any transactions, respond with [].",
-].join("\n");
-
-function parseCashbookEntries(text) {
-  if (!text) return [];
-  let s = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/i, "").trim();
-  const start = s.indexOf("[");
-  const end = s.lastIndexOf("]");
-  if (start === -1 || end === -1 || end < start) return [];
-  let arr;
-  try {
-    arr = JSON.parse(s.slice(start, end + 1));
-  } catch (e) {
-    return [];
-  }
-  if (!Array.isArray(arr)) return [];
-  return arr
-    .map((e) => {
-      const amount = Number(String(e && e.amount != null ? e.amount : "").replace(/[^0-9.-]/g, "")) || 0;
-      let side = asString(e && e.side).toLowerCase();
-      if (side !== "debit" && side !== "credit") side = "credit";
-      return {
-        date: asString(e && e.date),
-        side,
-        ref: asString(e && e.ref),
-        amount,
-        details: asString(e && e.details),
-      };
-    })
-    .filter((e) => e.amount > 0 || e.details);
-}
-
-exports.readCashbookPhoto = onCall(
-  { secrets: [ANTHROPIC_API_KEY], memory: "512MiB", timeoutSeconds: 120 },
-  async (request) => {
-    const uid = requireAuth(request);
-    const profile = await getProfile(uid);
-    if (!profile || profile.status === "disabled" || profile.role === "client") {
-      throw new HttpsError("permission-denied", "You do not have permission to use photo capture.");
-    }
-
-    const imageBase64 = asString(request.data && request.data.imageBase64);
-    let mimeType = asString(request.data && request.data.mimeType, "image/jpeg");
-    if (!imageBase64) throw new HttpsError("invalid-argument", "No image was provided.");
-    if (!/^image\/(jpe?g|png|webp|gif)$/i.test(mimeType)) mimeType = "image/jpeg";
-    // Base64 is ~4/3 of the byte size; cap at ~5 MB of image data.
-    if (imageBase64.length > 7_000_000) {
-      throw new HttpsError("invalid-argument", "That image is too large — please use a smaller photo.");
-    }
-
-    // Lazy-require so the rest of the deployment is unaffected if the dep is missing.
-    const AnthropicPkg = require("@anthropic-ai/sdk");
-    const Anthropic = AnthropicPkg.Anthropic || AnthropicPkg.default || AnthropicPkg;
-    const client = new Anthropic({ apiKey: ANTHROPIC_API_KEY.value() });
-
-    let message;
-    try {
-      message = await client.messages.create({
-        model: "claude-opus-5-5",
-        max_tokens: 4096,
-        messages: [
-          {
-            role: "user",
-            content: [
-              { type: "image", source: { type: "base64", media_type: mimeType, data: imageBase64 } },
-              { type: "text", text: CASHBOOK_PROMPT },
-            ],
-          },
-        ],
-      });
-    } catch (err) {
-      console.error("Anthropic vision call failed:", err && err.message);
-      throw new HttpsError("internal", "Could not read the photo right now. Please try again.");
-    }
-
-    if (message.stop_reason === "refusal") {
-      throw new HttpsError("failed-precondition", "The image could not be processed.");
-    }
-    const text = (message.content || [])
-      .filter((b) => b.type === "text")
-      .map((b) => b.text)
-      .join("\n");
-    const entries = parseCashbookEntries(text);
-    return { entries, count: entries.length };
-  }
-);
