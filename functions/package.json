@@ -11,6 +11,7 @@
     "deploy": "firebase deploy --only functions,firestore:rules"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
     "firebase-admin": "^12.6.0",
     "firebase-functions": "^6.1.0"
   }
