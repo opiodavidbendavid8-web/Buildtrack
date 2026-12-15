@@ -700,6 +700,7 @@ button:focus-visible,.btn:focus-visible,.nav-tab:focus-visible,.station-tab:focu
       <select id="report-period" title="Period for the site report" style="padding:6px 10px;border:1.5px solid var(--border,#e5e7eb);border-radius:6px;font-family:inherit;font-size:12px;">
         <option value="Daily">Daily</option><option value="Weekly">Weekly</option><option value="Monthly">Monthly</option>
       </select>
+      <input type="date" id="report-date" title="Report date — Daily uses this day; Weekly/Monthly end on this date" style="padding:6px 10px;border:1.5px solid var(--border,#e5e7eb);border-radius:6px;font-family:inherit;font-size:12px;">
       <button class="btn btn-blue btn-sm" onclick="previewReport('site')"><span class="ico" data-ico="file"></span> Site Report</button>
       <button class="btn btn-ghost btn-sm" onclick="previewReport('financial')"><span class="ico" data-ico="wallet"></span> Financial</button>
       <button class="btn btn-ghost btn-sm" onclick="previewReport('equipment')"><span class="ico" data-ico="tool"></span> Equipment &amp; Plant</button>
@@ -3047,7 +3048,7 @@ function modelFor(kind){
   if(kind==='financial') return modelFinancial();
   if(kind==='equipment') return modelEquipment();
   if(kind==='schedule') return modelSchedule();
-  return modelSitePeriodic((document.getElementById('report-period')&&document.getElementById('report-period').value)||'Daily');
+  return modelSitePeriodic((document.getElementById('report-period')&&document.getElementById('report-period').value)||'Daily',(document.getElementById('report-date')&&document.getElementById('report-date').value)||'');
 }
 let currentReportKind=null;
 // Render a report inline so the user sees it before downloading.
@@ -3136,9 +3137,10 @@ function modelSchedule(){
   secs.push(S.table(['Activity','Status','% Done'],(state.works||[]).map(w=>{const st=w.status||(Number(w.pct)===100?'done':Number(w.pct)===0?'notstarted':'inprogress'); return [w.name,statusLabel(st),(w.pct||0)+'%'];})));
   return {subject:'Schedule & Forecast Report',tag:'Schedule',sections:secs};
 }
-function modelSitePeriodic(period){
+function modelSitePeriodic(period,anchorDate){
   period=period||'Daily';
-  const MS=86400000; const end=new Date(); end.setHours(0,0,0,0);
+  const MS=86400000; let end=new Date(); end.setHours(0,0,0,0);
+  if(anchorDate){ const d=new Date(anchorDate+'T00:00:00'); if(!isNaN(d.getTime())) end=d; }
   const spanDays=period==='Daily'?1:period==='Weekly'?7:30;
   const startRange=new Date(end.getTime()-(spanDays-1)*MS); const endBound=end.getTime()+MS-1;
   const inRange=d=>{ if(!d) return false; const t=new Date(d+'T00:00:00').getTime(); return t>=startRange.getTime()&&t<=endBound; };
@@ -4536,6 +4538,8 @@ async function saveProject(){
 // REPORT
 // ════════════════════════════════════════
 function renderReport(){
+  const dateInput=document.getElementById('report-date');
+  if(dateInput&&!dateInput.value) dateInput.value=ymd(new Date());
   const wrap=document.getElementById('report-content');
   const p=state.project||{};
   const def=getSiteDef(activeSite)||{name:(state.project&&state.project.name)||'Project',sub:''};
