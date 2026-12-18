@@ -601,6 +601,7 @@ button:focus-visible,.btn:focus-visible,.nav-tab:focus-visible,.station-tab:focu
       <span class="user-chip-name" id="user-name-hd">—</span>
       <span id="user-role-badge" class="role-pill role-foreman" style="font-size:9px;"></span>
     </div>
+    <button class="btn btn-ghost btn-sm" id="btn-notif" style="display:none;position:relative;color:#e2e8f0;border-color:rgba(255,255,255,.2);padding:6px 9px;" onclick="openNotifications()" title="Notifications" aria-label="Notifications"><span class="ico" data-ico="bell"></span><span id="notif-count" style="display:none;position:absolute;top:-5px;right:-5px;background:#ef4444;color:#fff;font-size:9px;font-weight:800;min-width:16px;height:16px;border-radius:8px;align-items:center;justify-content:center;padding:0 3px;">0</span></button>
     <button class="btn btn-ghost btn-sm" id="btn-project-info" style="color:#e2e8f0;border-color:rgba(255,255,255,.2);" onclick="openProjectSetup()"><span class="ico" data-ico="info"></span> Info</button>
     <button class="btn btn-amber btn-sm" id="btn-new-log" onclick="openNewLog()">+ Log</button>
     <button id="btn-logout" onclick="doLogout()" class="btn-logout" style="display:none;" title="Sign out" aria-label="Sign out">Sign Out</button>
@@ -680,7 +681,7 @@ button:focus-visible,.btn:focus-visible,.nav-tab:focus-visible,.station-tab:focu
   <!-- INSTRUCTIONS PAGE -->
   <div class="page" id="page-instructions">
     <div class="sec-hd">
-      <h2>Engineer Instructions</h2>
+      <h2>Site Instructions</h2>
       <button class="btn btn-amber btn-sm" onclick="openAddInstruction()">+ Log Instruction</button>
     </div>
     <div id="instr-list"></div>
@@ -1352,10 +1353,18 @@ Forecourt Pothole Repairs</pre>
   </div>
 </div>
 
+<!-- ══ MODAL: Notifications ══ -->
+<div class="overlay" id="modal-notifications">
+  <div class="modal" style="width:520px;">
+    <div class="modal-hd"><h3>Notifications</h3><button class="modal-close" onclick="closeModal('modal-notifications')">✕</button></div>
+    <div class="modal-body" id="notif-body"></div>
+  </div>
+</div>
+
 <!-- ══ MODAL: Instruction ══ -->
 <div class="overlay" id="modal-instr">
   <div class="modal" style="width:500px;">
-    <div class="modal-hd"><h3>Log Engineer Instruction</h3><button class="modal-close" onclick="closeModal('modal-instr')">✕</button></div>
+    <div class="modal-hd"><h3>Log Instruction</h3><button class="modal-close" onclick="closeModal('modal-instr')">✕</button></div>
     <div class="modal-body">
       <div class="fg2">
         <div class="fg"><label>Date Received</label><input type="date" id="i-date"></div>
@@ -1620,7 +1629,8 @@ const ICONS = {
   check:'<path d="M20 6 9 17l-5-5"/>',
   x:'<path d="M18 6 6 18M6 6l12 12"/>',
   archive:'<rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
-  restore:'<rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="m9 13 3-3 3 3"/><path d="M12 10v6"/>'
+  restore:'<rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="m9 13 3-3 3 3"/><path d="M12 10v6"/>',
+  bell:'<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>'
 };
 function svgIcon(name){
   const p = ICONS[name]; if(!p) return '';
@@ -1837,6 +1847,7 @@ function doLogout() {
   document.getElementById('user-role-badge').style.display='none';
   const chip = document.getElementById('user-chip');
   if (chip) chip.style.display='none';
+  const nb=document.getElementById('btn-notif'); if(nb) nb.style.display='none';
   document.getElementById('login-pass').value='';
   document.getElementById('login-screen').style.display='flex';
 }
@@ -1864,6 +1875,7 @@ function startApp() {
   // in case a client signed out and a staff member signed in after).
   const editBtns = ['btn-new-log','btn-new-expense','btn-quick-expense','btn-new-cash','btn-cash-ocr','btn-new-material','btn-new-equipment','btn-add-activity','btn-archive-station','btn-import-boq','btn-add-project','btn-project-info'];
   editBtns.forEach(id=>{const el=document.getElementById(id);if(el)el.style.display=currentUser.role==='client'?'none':'';});
+  updateNotifBadge();
   // Load correct site
   if (currentUser.site!=='all') activeSite = currentUser.site;
   // Load custom projects first so they're available as trackable sites/tabs.
@@ -1880,6 +1892,10 @@ function startApp() {
 
 function canEdit()    { return currentUser && currentUser.role !== 'client'; }
 function canApprove() { return currentUser && (currentUser.role==='engineer'||currentUser.role==='superior'); }
+function canVerify()  { return currentUser && (currentUser.role==='engineer'||currentUser.role==='superior'); }
+// A foreman (or anyone) changing progress invalidates a prior engineer sign-off.
+// Non-blocking: the % still counts; only the "verified" badge is cleared.
+function clearVerifyDrift(w){ if(w&&w.verified&&w.verifiedPct!==w.pct){ w.verified=false; w.verifiedBy=''; w.verifiedAt=''; w.verifiedPct=null; } }
 
 // ════════════════════════════════════════
 // PHOTOS (stored as base64 in Firestore)
@@ -2143,6 +2159,7 @@ function renderExpenses() {
       </div></td>
     </tr>`).join('')}</tbody>
   </table></div>`;
+  updateNotifBadge();
 }
 
 // ════════════════════════════════════════
@@ -3150,13 +3167,14 @@ function modelSitePeriodic(period,anchorDate){
   const latest=logs[logs.length-1]||null; const p=state.project||{}; const def=getSiteDef(activeSite)||{name:'—'};
   const secs=[];
   secs.push(S.band('REPORT DETAILS'));
-  secs.push(S.kv([['Project',p.name||def.name],['Period',period+'  ('+rangeLabel+')'],['Supervisor',(latest&&latest.supervisor)||p.foreman||'—'],['Overall progress',avgPct(state.works)+'%'],['Log entries in period',String(logs.length)]]));
+  const vnum=(state.works||[]).filter(w=>w.verified).length;
+  secs.push(S.kv([['Project',p.name||def.name],['Period',period+'  ('+rangeLabel+')'],['Supervisor',(latest&&latest.supervisor)||p.foreman||'—'],['Overall progress',avgPct(state.works)+'%'],['Activities verified',vnum+' of '+(state.works||[]).length],['Log entries in period',String(logs.length)]]));
   if(latest&&latest.weather){ secs.push(S.band('WEATHER')); secs.push(S.p(period==='Daily'?latest.weather:logs.map(l=>fmtDate(l.date)+': '+(l.weather||'—')).join('   |   '))); }
   secs.push(S.band('WORK DONE IN PERIOD'));
   if(logs.some(l=>l.workdone)) logs.forEach(l=>{ if(l.workdone) secs.push(S.p(fmtDate(l.date)+': '+l.workdone)); });
   else secs.push(S.p('No daily log work entries in this period.'));
   secs.push(S.band('ACTIVITIES STATUS'));
-  secs.push(S.table(['Activity','Status','% Done'],(state.works||[]).map(w=>{const st=w.status||(Number(w.pct)===100?'done':Number(w.pct)===0?'notstarted':'inprogress'); return [w.name,statusLabel(st),(w.pct||0)+'%'];})));
+  secs.push(S.table(['Activity','Status','% Done','Verified'],(state.works||[]).map(w=>{const st=w.status||(Number(w.pct)===100?'done':Number(w.pct)===0?'notstarted':'inprogress'); return [w.name,statusLabel(st),(w.pct||0)+'%',w.verified?'✓ '+(w.verifiedBy||''):'—'];})));
   if(latest&&latest.labour&&latest.labour.length){ secs.push(S.band('LABOUR ON SITE')); secs.push(S.table(['Role','Number'],latest.labour.map(r=>[r.role||r.trade||'—',String(r.count||0)]))); }
   const onSite=(state.equipment||[]).filter(e=>e.status==='available'||e.status==='inuse');
   if(onSite.length){ secs.push(S.band('PLANT & EQUIPMENT ON SITE')); secs.push(S.table(['Item','Group','Status'],onSite.map(e=>[e.name,eqGroupOf(e),equipmentStatusLabel(e.status)]))); }
@@ -3485,6 +3503,7 @@ function renderStationTabs(){
     </button>`;
   }).join('');
   wrap.innerHTML=activeTabs+(archivedCount?`<button type="button" class="station-tab archived-link" onclick="openArchivedSites()">Archived <span class="station-pct">${archivedCount}</span></button>`:'');
+  updateNotifBadge();
 }
 
 function openArchivedSites(){
@@ -4149,6 +4168,7 @@ function renderActivityList(){
         </div>
         <div class="act-meta">
 	          <span class="act-cat">${esc(w.cat)}</span>
+          ${w.verified?`<span style="color:#16a34a;font-weight:700;" title="Verified by ${escAttr(w.verifiedBy||'engineer')}${w.verifiedAt?' on '+escAttr(fmtDate(w.verifiedAt)):''}">✓ Verified</span>`:(w.pct>0?`<span style="color:#94a3b8;" title="Awaiting engineer sign-off">○ Unverified</span>`:'')}
           ${w.startdate?`<span>Started: ${fmtDate(w.startdate)}</span>`:''}
           ${w.enddate?`<span style="color:#16a34a;">✓ Done: ${fmtDate(w.enddate)}</span>`:''}
         </div>
@@ -4172,6 +4192,9 @@ function renderActivityList(){
 	        ${st==='inprogress'&&!(w.scopeItems||[]).length?`<input type="range" min="0" max="100" value="${escAttr(w.pct)}" oninput="quickPctPreview('${jsArg(w.id)}',this.value)" onchange="quickPctChange('${jsArg(w.id)}',this.value)" style="width:100%;margin-top:5px;accent-color:#f59e0b;">`:''}
       </div>
       <div class="act-btn-col">
+	        ${canVerify()&&w.pct>0?(w.verified
+	          ? `<button class="act-edit-btn" onclick="unverifyActivity('${jsArg(w.id)}')" title="Verified by ${escAttr(w.verifiedBy||'engineer')} — tap to remove" aria-label="Remove verification" style="background:#dcfce7;color:#16a34a;"><span class="ico" data-ico="check"></span></button>`
+	          : `<button class="act-edit-btn" onclick="verifyActivity('${jsArg(w.id)}')" title="Verify this progress" aria-label="Verify progress" style="color:#16a34a;"><span class="ico" data-ico="checkCircle"></span></button>`):''}
 	        ${canEdit()?`<button class="act-edit-btn" onclick="openEditAct('${jsArg(w.id)}')" title="Update ${escAttr(w.name)}" aria-label="Update ${escAttr(w.name)}"><span class="ico" data-ico="pencil"></span></button>`:''}
       </div>
     </div>`;
@@ -4187,6 +4210,7 @@ async function quickStatusChange(id, val){
   if(val==='done'){ w.pct=100; if(!w.enddate) w.enddate=new Date().toISOString().slice(0,10); }
   if(val==='notstarted') w.pct=0;
   if(val==='inprogress' && w.pct===0) w.pct=5;
+  clearVerifyDrift(w);
   await saveSite(); renderStats(); renderActivityList(); renderStationTabs();
 }
 
@@ -4202,8 +4226,94 @@ async function quickPctChange(id, val){
   const w = state.works.find(x=>x.id===id); if(!w) return;
   w.pct = parseInt(val)||0;
   if(w.pct===100){ w.status='done'; if(!w.enddate) w.enddate=new Date().toISOString().slice(0,10); }
+  clearVerifyDrift(w);
   await saveSite(); renderStats(); renderStationTabs();
   renderActivityList();
+}
+
+// ── Engineer sign-off (non-blocking). The % already counts; this just stamps assurance. ──
+async function verifyActivity(id){
+  if(!canVerify()){ showToast('Only an engineer or superior can verify progress.','error'); return; }
+  const w = state.works.find(x=>x.id===id); if(!w) return;
+  w.verified=true; w.verifiedBy=currentUser.name||currentUser.email||'Engineer';
+  w.verifiedAt=new Date().toISOString().slice(0,10); w.verifiedPct=w.pct;
+  await saveSite(); renderActivityList(); renderStationTabs();
+  showToast('Verified: '+w.name,'success');
+}
+async function unverifyActivity(id){
+  if(!canVerify()) return;
+  const w = state.works.find(x=>x.id===id); if(!w) return;
+  w.verified=false; w.verifiedBy=''; w.verifiedAt=''; w.verifiedPct=null;
+  await saveSite(); renderActivityList(); renderStationTabs();
+}
+
+// ════════════════════════════════════════
+// NOTIFICATIONS  (live-computed; role-aware; never blocks work)
+// ════════════════════════════════════════
+// Use the freshest data for the active site (state) and the cache for the rest.
+function notifSiteData(k){
+  if(k===activeSite) return {works:state.works||[],expenses:state.expenses||[],instructions:state.instructions||[]};
+  const d=getSiteData(k)||{}; return {works:d.works||[],expenses:d.expenses||[],instructions:d.instructions||[]};
+}
+function computeNotifications(){
+  if(!currentUser || !canEdit()) return [];   // clients (view-only) get no action items
+  let keys;
+  if(currentUser.role==='foreman'){ keys=[(currentUser.site&&currentUser.site!=='all')?currentUser.site:activeSite]; }
+  else { keys = (typeof allSiteKeys==='function') ? allSiteKeys() : [activeSite]; }
+  keys=[...new Set(keys.filter(Boolean))];
+  const items=[];
+  keys.forEach(k=>{
+    const def=getSiteDef(k); if(!def) return;
+    const d=notifSiteData(k);
+    if(d.archived) return;
+    if(canVerify()){
+      const unv=d.works.filter(w=>(w.pct>0)&&!w.verified).length;
+      if(unv) items.push({site:def.name,key:k,ico:'checkCircle',text:unv+' activit'+(unv>1?'ies':'y')+' awaiting your sign-off',page:'activities'});
+      const pend=d.expenses.filter(e=>e.status==='pending'&&!e.needsDetails).length;
+      if(pend) items.push({site:def.name,key:k,ico:'wallet',text:pend+' expense'+(pend>1?'s':'')+' awaiting approval',page:'expenses'});
+    }
+    const openI=d.instructions.filter(i=>i.status==='open').length;
+    if(openI) items.push({site:def.name,key:k,ico:'pin',text:openI+' open instruction'+(openI>1?'s':''),page:'instructions'});
+    if(canEdit()){
+      const needD=d.expenses.filter(e=>e.needsDetails).length;
+      if(needD) items.push({site:def.name,key:k,ico:'alert',text:needD+' expense'+(needD>1?'s':'')+' need details',page:'expenses'});
+    }
+  });
+  return items;
+}
+function updateNotifBadge(){
+  const btn=document.getElementById('btn-notif'), cnt=document.getElementById('notif-count');
+  if(!btn||!cnt) return;
+  if(!currentUser || !canEdit()){ btn.style.display='none'; return; }
+  btn.style.display='';
+  const n=computeNotifications().length;
+  if(n){ cnt.textContent=n>9?'9+':String(n); cnt.style.display='flex'; } else { cnt.style.display='none'; }
+}
+function openNotifications(){
+  const body=document.getElementById('notif-body'); if(!body) return;
+  const items=computeNotifications();
+  if(!items.length){
+    body.innerHTML='<div class="empty" style="padding:28px 10px;"><div class="empty-ico"><span class="ico" data-ico="checkCircle"></span></div><p>You’re all caught up.</p></div>';
+  } else {
+    const bySite={}; items.forEach(it=>{(bySite[it.site]=bySite[it.site]||[]).push(it);});
+    body.innerHTML=Object.keys(bySite).map(site=>`
+      <div style="margin-bottom:14px;">
+        <div style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);margin-bottom:6px;">${esc(site)}</div>
+        ${bySite[site].map(it=>`<button class="notif-row" onclick="gotoNotif('${jsArg(it.key)}','${jsArg(it.page)}')" style="display:flex;width:100%;align-items:center;gap:10px;text-align:left;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--card);margin-bottom:6px;cursor:pointer;font-family:inherit;">
+            <span class="ico" data-ico="${escAttr(it.ico)}" style="color:var(--accent2);flex-shrink:0;"></span>
+            <span style="font-size:13px;color:var(--ink);flex:1;">${esc(it.text)}</span>
+            <span style="color:var(--muted);">→</span>
+          </button>`).join('')}
+      </div>`).join('');
+  }
+  hydrateIcons(body);
+  openModal('modal-notifications');
+}
+async function gotoNotif(key,page){
+  closeModal('modal-notifications');
+  if(key && key!==activeSite){ await switchSite(key); }
+  const tab=[...document.querySelectorAll('.nav-tabs .nav-tab')].find(t=>(t.getAttribute('onclick')||'').indexOf("'"+page+"'")>-1);
+  if(tab) goPage(page,tab);
 }
 
 // ════════════════════════════════════════
@@ -4253,6 +4363,7 @@ async function saveActivity(){
   w.scopeItems = getScopeRows('a-scope-items');
   applyScopeProgress(w);
   if(st==='done'&&!w.enddate) w.enddate=new Date().toISOString().slice(0,10);
+  clearVerifyDrift(w);
   await saveSite(); closeModal('modal-act'); renderStats(); renderActivityList(); renderStationTabs();
 }
 
@@ -4486,7 +4597,7 @@ function renderLabour(){
 // ════════════════════════════════════════
 function openAddInstruction(){document.getElementById('i-date').value=new Date().toISOString().slice(0,10);['i-from','i-desc','i-action'].forEach(id=>document.getElementById(id).value='');document.getElementById('i-status').value='open';openModal('modal-instr');}
 async function saveInstruction(){
-  const ins={id:Date.now().toString(),date:document.getElementById('i-date').value,from:document.getElementById('i-from').value,type:document.getElementById('i-type').value,desc:document.getElementById('i-desc').value,action:document.getElementById('i-action').value,status:document.getElementById('i-status').value};
+  const ins={id:Date.now().toString(),date:document.getElementById('i-date').value,from:document.getElementById('i-from').value,type:document.getElementById('i-type').value,desc:document.getElementById('i-desc').value,action:document.getElementById('i-action').value,status:document.getElementById('i-status').value,recordedBy:(currentUser&&(currentUser.name||currentUser.email))||''};
   if(!ins.desc){showToast('Please enter a description.','error');return;}
   state.instructions.unshift(ins);await saveSite();closeModal('modal-instr');renderInstructions();
 }
@@ -4502,7 +4613,7 @@ function renderInstructions(){
       <div class="instr-card-hd">
         <div>
           <div style="font-weight:700;font-size:13px;">${esc(ins.type)} — ${fmtDate(ins.date)}</div>
-          <div style="font-size:11px;color:var(--muted);margin-top:2px;">From: ${esc(ins.from||'—')}</div>
+          <div style="font-size:11px;color:var(--muted);margin-top:2px;">From: ${esc(ins.from||'—')}${ins.recordedBy?' · Recorded by '+esc(ins.recordedBy):''}</div>
         </div>
         <div style="display:flex;align-items:center;gap:8px;">
           <span class="badge ${escAttr(ibm[ins.status]||'b-gray')}">${esc(ibt[ins.status]||ins.status)}</span>
@@ -4519,6 +4630,7 @@ function renderInstructions(){
         <div style="margin-top:10px;"><button class="btn btn-danger btn-sm" onclick="deleteInstr('${jsArg(ins.id)}')">✕ Delete</button></div>
       </div>
     </div>`).join('');
+  updateNotifBadge();
 }
 
 // ════════════════════════════════════════
